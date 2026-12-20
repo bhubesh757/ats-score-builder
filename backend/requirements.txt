@@ -17,7 +17,7 @@ certifi==2026.11.20
 click==8.5.1
     # via uvicorn
 fastapi==0.168.3
-    # via ats-api
+    # via ats-score-builder-api
 h11==0.16.0
     # via
     #   httpcore
@@ -27,7 +27,7 @@ httpcore==1.0.9
 httptools==0.9.0
     # via uvicorn
 httpx==0.29.0
-    # via ats-api
+    # via ats-score-builder-api
 idna==3.22
     # via
     #   anyio
@@ -36,13 +36,13 @@ opentelemetry-api==1.46.2
     # via fastapi
 pydantic==2.14.4
     # via
-    #   ats-api
+    #   ats-score-builder-api
     #   fastapi
     #   pydantic-settings
 pydantic-core==2.50.5
     # via pydantic
 pydantic-settings==2.16.4
-    # via ats-api
+    # via ats-score-builder-api
 python-dotenv==1.2.4
     # via
     #   pydantic-settings
@@ -67,7 +67,7 @@ typing-inspection==0.4.5
     #   pydantic
     #   pydantic-settings
 uvicorn==0.58.0
-    # via ats-api
+    # via ats-score-builder-api
 uvloop==0.24.0 ; platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'
     # via uvicorn
 watchfiles==1.3.0

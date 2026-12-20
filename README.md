@@ -37,9 +37,9 @@ Gemini endpoints are rate limited per IP (`RATE_LIMIT_PER_MINUTE`, default 20). 
 
 ## Deploy on Render
 
-1. Push the repo, then in Render choose New > Blueprint and select it (`render.yaml`: `ats-api` web service, `ats-web` static site).
+1. Push the repo, then in Render choose New > Blueprint and select it (`render.yaml`: `ats-score-builder-api` web service, `ats-score-builder-web` static site).
 2. When prompted, set `GEMINI_API_KEY` (a secret; not in the repo).
-3. After the first deploy set `VITE_API_URL` on `ats-web` to the `ats-api` public URL and redeploy it; set `CORS_ORIGINS` on `ats-api` to the `ats-web` URL.
-4. Check `https://<ats-api>/api/health`.
+3. After the first deploy set `VITE_API_URL` on `ats-score-builder-web` to the `ats-score-builder-api` public URL and redeploy it; set `CORS_ORIGINS` on `ats-score-builder-api` to the `ats-score-builder-web` URL.
+4. Check `https://<ats-score-builder-api>/api/health`.
 
 `backend/requirements.txt` is generated: `cd backend && uv export --no-dev --no-hashes --no-emit-project -o requirements.txt`.

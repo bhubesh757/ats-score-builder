@@ -2,7 +2,7 @@
 services:
   # (a) Python API: owns the Gemini key, prompts, schemas and the fabrication guard.
   - type: web
-    name: ats-api
+    name: ats-score-builder-api
     runtime: python
     rootDir: backend
     autoDeployTrigger: checksPass   # deploy only after GitHub Actions CI passes
@@ -19,11 +19,11 @@ services:
         value: gemini-3.8-flash
       - key: CORS_ORIGINS
         # Must equal the static site's public origin. Update after the first deploy if Render assigns a different URL.
-        value: https://ats-web.onrender.com
+        value: https://ats-score-builder-web.onrender.com
 
   # (b) Static frontend (Vite build).
   - type: web
-    name: ats-web
+    name: ats-score-builder-web
     runtime: static
     autoDeployTrigger: checksPass
     buildCommand: npm ci && npm run build
@@ -33,8 +33,8 @@ services:
         value: "24"
       - key: VITE_API_URL
         # fromService only exposes private-network host/hostport (not the public https URL) per the Blueprint docs,
-        # so this is a placeholder: set it to the ats-api public URL, then redeploy ats-web (Vite bakes it in at build time).
-        value: https://ats-api.onrender.com
+        # so this is a placeholder: set it to the ats-score-builder-api public URL, then redeploy ats-score-builder-web (Vite bakes it in at build time).
+        value: https://ats-score-builder-api.onrender.com
     routes:
       - type: rewrite
         source: /*

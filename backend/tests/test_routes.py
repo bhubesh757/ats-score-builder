@@ -112,10 +112,10 @@ def test_rate_limit_applies_to_gemini_endpoints_not_health():
 
 
 def test_cors_preflight_allows_configured_origin_only():
-    c = make_client(FakeGemini(), CORS_ORIGINS="https://ats-web.example.com")
-    ok = c.options("/api/analyze", headers={"Origin": "https://ats-web.example.com", "Access-Control-Request-Method": "POST",
+    c = make_client(FakeGemini(), CORS_ORIGINS="https://ats-score-builder-web.example.com")
+    ok = c.options("/api/analyze", headers={"Origin": "https://ats-score-builder-web.example.com", "Access-Control-Request-Method": "POST",
                                             "Access-Control-Request-Headers": "content-type"})
-    assert ok.headers["access-control-allow-origin"] == "https://ats-web.example.com"
+    assert ok.headers["access-control-allow-origin"] == "https://ats-score-builder-web.example.com"
     bad = c.options("/api/analyze", headers={"Origin": "https://evil.example.com", "Access-Control-Request-Method": "POST"})
     assert "access-control-allow-origin" not in bad.headers
 
