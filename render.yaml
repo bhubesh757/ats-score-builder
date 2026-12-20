@@ -19,7 +19,7 @@ services:
         value: gemini-3.8-flash
       - key: CORS_ORIGINS
         # Must equal the static site's public origin. Update after the first deploy if Render assigns a different URL.
-        value: https://ats-score-builder-web.onrender.com
+        value: https://ats-score-builder-web.onrender.com,https://bhubesh757.github.io
 
   # (b) Static frontend (Vite build).
   - type: web

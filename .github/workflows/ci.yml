@@ -42,3 +42,34 @@ jobs:
       - run: npm run build
       - name: No Gemini key or endpoint in the browser bundle
         run: "! grep -rE 'GEMINI_API_KEY|x-goog-api-key|generativelanguage' dist/"
+
+  # CD: publish the frontend to GitHub Pages after both test jobs pass on main.
+  # The Python API runs on Render (render.yaml); Pages only serves static files.
+  deploy-pages:
+    name: Deploy frontend to GitHub Pages
+    needs: [backend, frontend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+        env:
+          VITE_API_URL: https://ats-score-builder-api.onrender.com
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: deployment
+        uses: actions/deploy-pages@v4
