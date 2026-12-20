@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.demo-dist/
+.env
+.env.*
+!.env.example
+backend/.venv/
+__pycache__/
+.pytest_cache/
+demo.html

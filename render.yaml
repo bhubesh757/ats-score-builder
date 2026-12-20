@@ -1,0 +1,41 @@
+# Render Blueprint. Field names checked against https://render.com/docs/blueprint-spec.
+services:
+  # (a) Python API: owns the Gemini key, prompts, schemas and the fabrication guard.
+  - type: web
+    name: ats-api
+    runtime: python
+    rootDir: backend
+    autoDeployTrigger: checksPass   # deploy only after GitHub Actions CI passes
+    buildCommand: pip install -r requirements.txt
+    # --proxy-headers: Render's proxy sets X-Forwarded-For, so request.client.host (used by the rate limiter) is the real user IP.
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips '*'
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.5
+      - key: GEMINI_API_KEY
+        sync: false            # set in the Render dashboard when the Blueprint is created; never committed
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
+      - key: CORS_ORIGINS
+        # Must equal the static site's public origin. Update after the first deploy if Render assigns a different URL.
+        value: https://ats-web.onrender.com
+
+  # (b) Static frontend (Vite build).
+  - type: web
+    name: ats-web
+    runtime: static
+    autoDeployTrigger: checksPass
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: VITE_API_URL
+        # fromService only exposes private-network host/hostport (not the public https URL) per the Blueprint docs,
+        # so this is a placeholder: set it to the ats-api public URL, then redeploy ats-web (Vite bakes it in at build time).
+        value: https://ats-api.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
