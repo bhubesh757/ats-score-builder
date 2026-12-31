@@ -1,5 +1,6 @@
-# nova: PostgreSQL, the API (plus a same-origin copy of the frontend) bound to localhost, and (profile "public") a
-# named Cloudflare tunnel that gives the GitHub Pages frontend a fixed public HTTPS URL.
+# nova: PostgreSQL and the API (plus a same-origin copy of the frontend), bound to localhost only.
+# The GitHub Pages frontend reaches it over Tailscale: `tailscale serve --bg --https=443 http://127.0.0.1:8250`
+# gives https://<nova>.<tailnet>.ts.net (private to your tailnet, real certificate).
 # Usage (from the repo root on nova):
 #   cp deploy/nova/.env.example deploy/nova/.env   # then fill POSTGRES_PASSWORD and SETTINGS_SECRET (see the file)
 #   docker compose -f deploy/nova/docker-compose.yml up -d --build
@@ -45,23 +46,6 @@ services:
     security_opt: [no-new-privileges:true]
     depends_on:
       db:
-        condition: service_healthy
-
-  # Public HTTPS URL for the GitHub Pages frontend: a named Cloudflare tunnel (fixed hostname).
-  # In Cloudflare Zero Trust > Networks > Tunnels: create a tunnel, add a public hostname (e.g. ats-api.<your domain>)
-  # with service http://localhost:8250, put its token in deploy/nova/.env as CF_TUNNEL_TOKEN, then:
-  #   docker compose -f deploy/nova/docker-compose.yml --profile public up -d
-  tunnel:
-    image: cloudflare/cloudflared:latest
-    profiles: [public]
-    restart: unless-stopped
-    network_mode: host
-    command: ["tunnel", "--no-autoupdate", "run"]
-    environment:
-      TUNNEL_TOKEN: ${CF_TUNNEL_TOKEN:-}
-    mem_limit: 128m
-    depends_on:
-      app:
         condition: service_healthy
 
 volumes:

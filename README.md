@@ -99,11 +99,20 @@ docker compose -f deploy/nova/docker-compose.yml up -d --build
 curl -s http://127.0.0.1:8250/api/health          # "storage":"postgres"
 ```
 
-GitHub Pages runs the frontend and calls nova through a **named Cloudflare tunnel**: create a tunnel in Cloudflare
-Zero Trust, give it a public hostname (e.g. `ats-api.<your domain>`) with service `http://localhost:8250`, put its
-token in `deploy/nova/.env` as `CF_TUNNEL_TOKEN`, run `docker compose -f deploy/nova/docker-compose.yml --profile public up -d`,
-then set the repo variable `ATS_API_URL=https://ats-api.<your domain>` and re-run CI (Pages bakes the URL in at build).
-`CORS_ORIGINS` already allows `https://bhubesh757.github.io`.
+GitHub Pages runs the frontend and calls nova over **Tailscale Serve** (private to your tailnet, real HTTPS
+certificate; no Cloudflare, nothing opened on the router):
+
+```sh
+# on nova, once
+sudo tailscale up                                   # if nova is logged out
+sudo tailscale set --operator=$USER                 # optional: lets your user run serve without sudo
+tailscale serve --bg --https=443 http://127.0.0.1:8250
+tailscale status --json | python3 -c "import sys,json;print(json.load(sys.stdin)['Self']['DNSName'])"
+```
+
+Set the repo variable `ATS_API_URL=https://<that name without the trailing dot>` and re-run CI (Pages bakes the URL in at
+build time). The Pages app then works on devices signed in to the same tailnet. The API answers Chrome's Private
+Network Access preflight for allowed origins. `CORS_ORIGINS` already allows `https://bhubesh757.github.io`.
 
 ## Deploy on Render
 

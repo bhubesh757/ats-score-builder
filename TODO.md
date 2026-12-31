@@ -40,8 +40,8 @@ Legend: [x] done, [ ] open.
 - [x] `X-LLM-Key` header per request, `POST /api/llm/test`, `ALLOW_CLIENT_KEYS` switch; key never stored or logged
 - [x] Single-container Docker image (API + frontend) and `deploy/nova/docker-compose.yml`
 - [x] PostgreSQL storage: workspace settings (key encrypted), role pack history (History panel), usage log
-- [x] Pages frontend -> nova API through a named Cloudflare tunnel (`ATS_API_URL` repo variable)
-- [ ] Cloudflare tunnel token + hostname (needs the owner's Cloudflare account)
+- [x] Pages frontend -> nova API over Tailscale Serve (`ATS_API_URL` repo variable); Private Network Access header
+- [ ] Log nova in to Tailscale and run `tailscale serve` (needs the owner's sudo)
 - [ ] Schema migrations (tables are created with IF NOT EXISTS today; add Alembic before the first schema change)
 
 ## Later (not done)

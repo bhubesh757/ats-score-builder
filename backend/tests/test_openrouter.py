@@ -123,3 +123,13 @@ def test_cors_allows_the_key_header():
         "Origin": "http://localhost:5173", "Access-Control-Request-Method": "POST",
         "Access-Control-Request-Headers": "content-type,x-llm-key"})
     assert r.status_code == 200 and "x-llm-key" in r.headers["access-control-allow-headers"].lower()
+
+
+def test_private_network_preflight_is_allowed_for_allowed_origins_only():
+    c = api(FakeOpenRouter(), CORS_ORIGINS="https://bhubesh757.github.io")
+    pre = {"Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type",
+           "Access-Control-Request-Private-Network": "true"}
+    ok = c.options("/api/analyze", headers={"Origin": "https://bhubesh757.github.io", **pre})
+    assert ok.headers.get("access-control-allow-private-network") == "true"
+    bad = c.options("/api/analyze", headers={"Origin": "https://evil.example", **pre})
+    assert "access-control-allow-private-network" not in bad.headers

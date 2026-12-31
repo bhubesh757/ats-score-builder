@@ -44,6 +44,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     @app.middleware("http")
+    async def private_network(request: Request, call_next):
+        """Chrome's Private Network Access: a public page (GitHub Pages) calling nova over Tailscale (100.x / ts.net)
+        sends a preflight with Access-Control-Request-Private-Network; allow it for the allowed origins only."""
+        response = await call_next(request)
+        if (request.method == "OPTIONS" and request.headers.get("access-control-request-private-network") == "true"
+                and request.headers.get("origin") in s.CORS_ORIGINS):
+            response.headers["Access-Control-Allow-Private-Network"] = "true"
+        return response
+
+    @app.middleware("http")
     async def limit_body(request: Request, call_next):
         length = request.headers.get("content-length")
         if length and length.isdigit() and int(length) > s.MAX_BODY_BYTES:
