@@ -1,4 +1,6 @@
 import logging
+import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -8,20 +10,37 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import VERSION, Settings, get_settings
 from .gemini import GeminiError
-from .routes import HTTP_STATUS, ApiError, RateLimiter, error_response, router
+from .routes import HTTP_STATUS, ApiError, RateLimiter, error_response, router, workspace
+from .store import KeyBox, PostgresStore
+
+# AI endpoints whose calls go to the usage log (metadata only: no text, no keys).
+USAGE_PATHS = {"/api/llm/test", "/api/resume/structure", "/api/jd/analyze", "/api/requirements/fit",
+               "/api/analyze", "/api/fix/rewrite", "/api/outreach"}
 
 log = logging.getLogger("ats")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     s = settings or get_settings()
-    app = FastAPI(title="ATS API", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if s.DATABASE_URL and getattr(app.state, "store", None) is None:
+            app.state.store = await PostgresStore.connect(s.DATABASE_URL)
+            log.info("storage: postgres")
+        yield
+        st = getattr(app.state, "store", None)
+        if st is not None:
+            await st.close()
+
+    app = FastAPI(title="ATS API", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.settings = s
+    app.state.store = None
+    app.state.keybox = KeyBox(s.SETTINGS_SECRET)
     app.state.limiter = RateLimiter(s.RATE_LIMIT_PER_MINUTE)
 
     app.add_middleware(
-        CORSMiddleware, allow_origins=s.CORS_ORIGINS, allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "X-LLM-Key"], max_age=600,
+        CORSMiddleware, allow_origins=s.CORS_ORIGINS, allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "X-LLM-Key", "X-Workspace"], max_age=600,
     )
 
     @app.middleware("http")
@@ -31,12 +50,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return error_response("bad_request", "Request body is too large.", 413)
         return await call_next(request)
 
+    @app.middleware("http")
+    async def usage_log(request: Request, call_next):
+        if request.url.path not in USAGE_PATHS or request.method != "POST":
+            return await call_next(request)
+        started = time.monotonic()
+        response = await call_next(request)
+        st = getattr(app.state, "store", None)
+        if st is not None:
+            try:
+                try:
+                    ws = workspace(request)
+                except ApiError:
+                    ws = None
+                await st.log_usage(
+                    ws=ws, endpoint=request.url.path, provider=getattr(request.state, "llm_provider", None),
+                    model=getattr(request.state, "llm_model", None), status=response.status_code,
+                    latency_ms=int((time.monotonic() - started) * 1000),
+                    error_kind=getattr(request.state, "error_kind", None))
+            except Exception as e:  # the log must never break a request
+                log.warning("usage log failed type=%s", type(e).__name__)
+        return response
+
     @app.exception_handler(GeminiError)
-    async def _gemini(_: Request, e: GeminiError):
+    async def _gemini(request: Request, e: GeminiError):
+        request.state.error_kind = e.kind
         return error_response(e.kind, e.message, HTTP_STATUS.get(e.kind, 502))
 
     @app.exception_handler(ApiError)
-    async def _api(_: Request, e: ApiError):
+    async def _api(request: Request, e: ApiError):
+        request.state.error_kind = e.kind
         return error_response(e.kind, e.message, e.status, {"Retry-After": "60"} if e.status == 429 else None)
 
     @app.exception_handler(RequestValidationError)

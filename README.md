@@ -73,18 +73,37 @@ DEMO_API=http://127.0.0.1:8000 npm run demo:pack                         # termi
 `POST /api/outreach` (P5 + outreach guard + one retry, then an honest template; returns `source: "ai" | "template"`).
 AI endpoints are rate limited per IP (`RATE_LIMIT_PER_MINUTE`, default 20). Models are validated against `ALLOWED_MODELS`.
 
+## Storage (PostgreSQL)
+
+With `DATABASE_URL` set, the API keeps three things per **workspace** (a random secret each browser generates and
+sends as `X-Workspace`; the database holds only its SHA-256):
+
+| Table | What | Endpoints |
+| --- | --- | --- |
+| `settings` | model, target score, the OpenRouter key encrypted with `SETTINGS_SECRET` (Fernet) and its last 4 chars | `GET/PUT /api/settings` |
+| `role_packs` | each run: JD, resume, scores before/after, rewrite, drafts (reopened from **History**) | `GET/POST /api/history`, `GET/PUT/DELETE /api/history/{id}` |
+| `usage_log` | endpoint, provider, model, status, latency, error kind; no text, no keys | `GET /api/usage` |
+
+Tables are created on startup. Without `DATABASE_URL` these endpoints answer 503 and the app keeps working (key in the
+browser, no history). Key order for an AI call: `X-LLM-Key` header, else the workspace's saved key, else the server's.
+Anyone holding a browser's workspace secret can read that workspace, so it stays in that browser's localStorage.
+
 ## Deploy on nova (Docker)
 
-One container serves the API and the built frontend from the same origin, bound to `127.0.0.1:8250` only:
+PostgreSQL plus one container that serves the API (and a same-origin copy of the frontend) on `127.0.0.1:8250`:
 
 ```sh
 # on nova, in a checkout of this repo
-cp deploy/nova/.env.example deploy/nova/.env      # optional server key: OPENROUTER_API_KEY=...
+cp deploy/nova/.env.example deploy/nova/.env      # fill POSTGRES_PASSWORD and SETTINGS_SECRET (commands in the file)
 docker compose -f deploy/nova/docker-compose.yml up -d --build
-curl -s http://127.0.0.1:8250/api/health
+curl -s http://127.0.0.1:8250/api/health          # "storage":"postgres"
 ```
 
-From a laptop: `ssh -L 8250:127.0.0.1:8250 nova`, then open http://127.0.0.1:8250 and add a key in Preferences.
+GitHub Pages runs the frontend and calls nova through a **named Cloudflare tunnel**: create a tunnel in Cloudflare
+Zero Trust, give it a public hostname (e.g. `ats-api.<your domain>`) with service `http://localhost:8250`, put its
+token in `deploy/nova/.env` as `CF_TUNNEL_TOKEN`, run `docker compose -f deploy/nova/docker-compose.yml --profile public up -d`,
+then set the repo variable `ATS_API_URL=https://ats-api.<your domain>` and re-run CI (Pages bakes the URL in at build).
+`CORS_ORIGINS` already allows `https://bhubesh757.github.io`.
 
 ## Deploy on Render
 

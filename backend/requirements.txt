@@ -14,8 +14,12 @@ certifi==2026.11.20
     # via
     #   httpcore
     #   httpx
+cffi==2.1.1 ; platform_python_implementation != 'PyPy'
+    # via cryptography
 click==8.5.1
     # via uvicorn
+cryptography==51.0.1
+    # via ats-score-builder-api
 fastapi==0.168.3
     # via ats-score-builder-api
 h11==0.16.0
@@ -34,6 +38,14 @@ idna==3.22
     #   httpx
 opentelemetry-api==1.46.2
     # via fastapi
+psycopg==3.3.11
+    # via ats-score-builder-api
+psycopg-binary==3.3.11 ; implementation_name != 'pypy'
+    # via psycopg
+psycopg-pool==3.3.4
+    # via psycopg
+pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
+    # via cffi
 pydantic==2.14.4
     # via
     #   ats-score-builder-api
@@ -56,6 +68,8 @@ typing-extensions==4.16.0
     #   anyio
     #   fastapi
     #   opentelemetry-api
+    #   psycopg
+    #   psycopg-pool
     #   pydantic
     #   pydantic-core
     #   pydantic-settings
@@ -66,6 +80,8 @@ typing-inspection==0.4.5
     #   fastapi
     #   pydantic
     #   pydantic-settings
+tzdata==2026.6 ; sys_platform == 'win32'
+    # via psycopg
 uvicorn==0.58.0
     # via ats-score-builder-api
 uvloop==0.24.0 ; platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'

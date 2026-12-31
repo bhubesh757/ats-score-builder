@@ -155,6 +155,22 @@ class TestKeyResp(BaseModel):
     latencyMs: int
 
 
+class SettingsIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    model: str | None = Field(default=None, max_length=100)
+    target: int | None = Field(default=None, ge=50, le=100)
+    apiKey: str | None = Field(default=None, max_length=300)
+
+
+class PackIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    company: str = Field(default="", max_length=200)
+    roleTitle: str = Field(default="", max_length=200)
+    scoreBefore: int | None = Field(default=None, ge=0, le=100)
+    scoreAfter: int | None = Field(default=None, ge=0, le=100)
+    data: dict
+
+
 class AnalyzeReq(_Req):
     resumeText: str = Field(min_length=1, max_length=MAX_TEXT)
     jdText: str = Field(min_length=1, max_length=MAX_TEXT)

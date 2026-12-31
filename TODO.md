@@ -39,6 +39,10 @@ Legend: [x] done, [ ] open.
 - [x] Preferences: OpenRouter API key field, **Test key** (Pass / Fail with the reason), saved in the browser only
 - [x] `X-LLM-Key` header per request, `POST /api/llm/test`, `ALLOW_CLIENT_KEYS` switch; key never stored or logged
 - [x] Single-container Docker image (API + frontend) and `deploy/nova/docker-compose.yml`
+- [x] PostgreSQL storage: workspace settings (key encrypted), role pack history (History panel), usage log
+- [x] Pages frontend -> nova API through a named Cloudflare tunnel (`ATS_API_URL` repo variable)
+- [ ] Cloudflare tunnel token + hostname (needs the owner's Cloudflare account)
+- [ ] Schema migrations (tables are created with IF NOT EXISTS today; add Alembic before the first schema change)
 
 ## Later (not done)
 - [ ] PDF / DOCX export of the tailored resume inside the pack (text and Markdown today)

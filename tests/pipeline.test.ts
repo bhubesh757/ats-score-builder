@@ -35,12 +35,12 @@ describe('AI is involved when the ATS score is low (end to end, mocked backend)'
     expect(b.calls[0].body).toMatchObject({ resumeText: WEAK_RESUME_TEXT, jdText: JD_TEXT_MARKETING, model: 'gemini-3.8-flash' })
   })
 
-  it('never sends or needs an API key from the browser', async () => {
+  it('sends no API key when none is set (only the workspace id)', async () => {
     const b = makeBackendFetch({ resumes: [{ text: WEAK_RESUME_TEXT, resume: weakResume }], jd: marketingJd, rewrite: () => ok(honestRewrite()) })
     const state = await analyze(WEAK_RESUME_TEXT, JD_TEXT_MARKETING, settings, { fetch: b.fetch, now })
     await fix(state, [], settings, undefined, { fetch: b.fetch, now })
     for (const c of b.calls) {
-      expect(Object.keys(c.headers).map((h) => h.toLowerCase())).toEqual(['content-type'])
+      expect(Object.keys(c.headers).map((h) => h.toLowerCase())).toEqual(['content-type', 'x-workspace'])
       expect(JSON.stringify(c.body).toLowerCase()).not.toMatch(/apikey|api_key|x-goog/)
     }
   })

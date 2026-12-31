@@ -1,9 +1,27 @@
-# nova: API + frontend in one container, bound to localhost only (reach it over SSH/Tailscale: ssh -L 8250:127.0.0.1:8250 nova).
+# nova: PostgreSQL, the API (plus a same-origin copy of the frontend) bound to localhost, and (profile "public") a
+# named Cloudflare tunnel that gives the GitHub Pages frontend a fixed public HTTPS URL.
 # Usage (from the repo root on nova):
-#   cp deploy/nova/.env.example deploy/nova/.env   # optional: OPENROUTER_API_KEY for a server-side key
+#   cp deploy/nova/.env.example deploy/nova/.env   # then fill POSTGRES_PASSWORD and SETTINGS_SECRET (see the file)
 #   docker compose -f deploy/nova/docker-compose.yml up -d --build
 name: ats-score-builder
 services:
+  # Settings (API keys encrypted with SETTINGS_SECRET), role pack history and the usage log. No published port.
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ats
+      POSTGRES_USER: ats
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/nova/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ats -d ats"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 512m
+
   app:
     build:
       context: ../..
@@ -17,9 +35,34 @@ services:
       LLM_PROVIDER: ${LLM_PROVIDER:-openrouter}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
       ALLOW_CLIENT_KEYS: "true"
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:8250,http://localhost:8250}
+      DATABASE_URL: postgresql://ats:${POSTGRES_PASSWORD}@db:5432/ats
+      SETTINGS_SECRET: ${SETTINGS_SECRET:?set SETTINGS_SECRET in deploy/nova/.env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://bhubesh757.github.io,http://127.0.0.1:8250,http://localhost:8250}
     ports:
       - "127.0.0.1:8250:8000"
     read_only: true
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Public HTTPS URL for the GitHub Pages frontend: a named Cloudflare tunnel (fixed hostname).
+  # In Cloudflare Zero Trust > Networks > Tunnels: create a tunnel, add a public hostname (e.g. ats-api.<your domain>)
+  # with service http://localhost:8250, put its token in deploy/nova/.env as CF_TUNNEL_TOKEN, then:
+  #   docker compose -f deploy/nova/docker-compose.yml --profile public up -d
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: [public]
+    restart: unless-stopped
+    network_mode: host
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CF_TUNNEL_TOKEN:-}
+    mem_limit: 128m
+    depends_on:
+      app:
+        condition: service_healthy
+
+volumes:
+  pgdata:

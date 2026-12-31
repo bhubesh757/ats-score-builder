@@ -1,11 +1,14 @@
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDownToLine, ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronDown,
-  CircleHelp, FileText, FileUp, Gauge, Info, LockKeyhole, Moon, MoreHorizontal,
+  CircleHelp, FileText, History, Trash2, FileUp, Gauge, Info, LockKeyhole, Moon, MoreHorizontal,
   Mail, PackageOpen, RotateCcw, Settings2, ShieldCheck, Sparkles, X,
   Sun,
 } from 'lucide-react'
-import { MODEL_OPTIONS, ApiError, apiTestKey } from './api/client'
+import {
+  MODEL_OPTIONS, ApiError, apiGetSettings, apiHistoryAdd, apiHistoryDelete, apiHistoryGet, apiHistoryList,
+  apiHistoryUpdate, apiPutSettings, apiTestKey, type HistoryItem,
+} from './api/client'
 import { fix as runFix, analyze, outreach as runOutreach, rolePack, type AnalysisState } from './pipeline'
 import type { Outreach } from './ai/schemas'
 import { estimateChances } from './estimate/oa'
@@ -45,6 +48,11 @@ function App() {
   const [target, setTarget] = useState(initial.target)
   const [model, setModel] = useState(initial.model)
   const [apiKey, setApiKey] = useState(initial.apiKey ?? '')
+  const [serverStore, setServerStore] = useState<boolean | null>(null)
+  const [savedKey, setSavedKey] = useState<{ hasKey: boolean; keyHint: string | null }>({ hasKey: false, keyHint: null })
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyItems, setHistoryItems] = useState<HistoryItem[]>([])
+  const [historyId, setHistoryId] = useState<string | null>(null)
   const [keyTest, setKeyTest] = useState<{ state: '' | 'testing' | 'pass' | 'fail'; message: string }>({ state: '', message: '' })
   const [company, setCompany] = useState('')
   const [referrer, setReferrer] = useState('')
@@ -82,6 +90,80 @@ function App() {
   const jdReqs = (analysis?.jd.mustHave ?? []).filter((m) => m.length <= 40).slice(0, 8)
   const currentSettings = () => ({ model, target, apiKey })
 
+  useEffect(() => {
+    let live = true
+    apiGetSettings()
+      .then((st) => {
+        if (!live) return
+        setServerStore(true)
+        if (st.model) setModel(st.model)
+        if (st.target) setTarget(st.target)
+        setSavedKey({ hasKey: st.hasKey, keyHint: st.keyHint })
+      })
+      .catch(() => { if (live) setServerStore(false) })
+    return () => { live = false }
+  }, [])
+
+  /** Saves (or updates) this run in the workspace history on the server. Never blocks the UI. */
+  async function persistRun(a: AnalysisState, f: FixResult | null, d: Outreach | null, id: string | null, fresh = false): Promise<string | null> {
+    if (!serverStore) return id
+    const item = {
+      company: ((fresh ? '' : company.trim()) || a.jd.company || '').slice(0, 200),
+      roleTitle: (a.jd.title || '').slice(0, 200),
+      scoreBefore: a.report.total,
+      scoreAfter: f ? f.report.total : null,
+      data: (fresh
+        ? { v: 1, resumeName, analysis: a, fixResult: f, drafts: d, company: a.jd.company ?? '', referrer: '', jobUrl: '' }
+        : { v: 1, resumeName, analysis: a, fixResult: f, drafts: d, company, referrer, jobUrl }) as Record<string, unknown>,
+    }
+    try {
+      if (id) { await apiHistoryUpdate(id, item); return id }
+      const saved = await apiHistoryAdd(item)
+      setHistoryId(saved.id)
+      return saved.id
+    } catch {
+      notify('Could not save this run to your history.', true)
+      return id
+    }
+  }
+
+  async function openHistoryList() {
+    setHistoryOpen(true)
+    try { setHistoryItems(await apiHistoryList()) } catch (e) { notify(errorMessage(e), true) }
+  }
+
+  async function openHistoryItem(id: string) {
+    try {
+      const row = await apiHistoryGet(id)
+      const d = row.data as { resumeName?: string; analysis: AnalysisState; fixResult: FixResult | null; drafts: Outreach | null; company?: string; referrer?: string; jobUrl?: string }
+      setAnalysis(d.analysis)
+      setFixResult(d.fixResult)
+      setDrafts(d.drafts)
+      setResumeText(d.analysis.resumeText)
+      setJdText(d.analysis.jdText)
+      setResumeName(d.resumeName || 'Resume')
+      setCompany(d.company ?? '')
+      setReferrer(d.referrer ?? '')
+      setJobUrl(d.jobUrl ?? '')
+      setCheckedGaps([])
+      setHistoryId(row.id)
+      setHistoryOpen(false)
+      notify('Opened from your history.')
+    } catch (e) {
+      notify(errorMessage(e), true)
+    }
+  }
+
+  async function deleteHistoryItem(id: string) {
+    try {
+      await apiHistoryDelete(id)
+      setHistoryItems((items) => items.filter((i) => i.id !== id))
+      if (historyId === id) setHistoryId(null)
+    } catch (e) {
+      notify(errorMessage(e), true)
+    }
+  }
+
   function notify(message: string, isError = false) {
     setToast(message)
     setToastError(isError)
@@ -110,6 +192,8 @@ function App() {
       setCheckedGaps([])
       setDrafts(null)
       setCompany(state.jd.company ?? '')
+      setHistoryId(null)
+      void persistRun(state, null, null, null, true)
       notify('Your match report is ready.')
     } catch (e) {
       notify(errorMessage(e), true)
@@ -126,6 +210,7 @@ function App() {
       setFixResult(result)
       setDrafts(null)
       setActiveTab('Diff')
+      void persistRun(analysis, result, null, historyId)
       if (result.error) notify(result.error, true)
       else notify(`Score ${result.before} \u2192 ${result.after}. Your honest rewrite is ready to review.`)
     } catch (e) {
@@ -156,16 +241,41 @@ function App() {
     setKeyTest({ state: 'testing', message: 'Testing the key with one small request…' })
     try {
       const r = await apiTestKey({ model, apiKey })
-      setKeyTest({ state: 'pass', message: `Pass. ${r.keySource === 'user' ? 'Your key' : 'The server key'} works with ${r.model} (${r.latencyMs} ms).` })
+      const who = r.keySource === 'user' ? 'Your key' : r.keySource === 'saved' ? 'Your saved key' : 'The server key'
+      setKeyTest({ state: 'pass', message: `Pass. ${who} works with ${r.model} (${r.latencyMs} ms).` })
     } catch (e) {
       setKeyTest({ state: 'fail', message: `Fail. ${errorMessage(e)}` })
     }
   }
 
-  function save() {
+  async function save() {
+    if (serverStore) {
+      try {
+        const st = await apiPutSettings({ model, target, apiKey: apiKey.trim() ? apiKey.trim() : undefined })
+        setSavedKey({ hasKey: st.hasKey, keyHint: st.keyHint })
+        saveSettings({ model, target, apiKey: '' }) // the key now lives on the server, encrypted; not in this browser
+        setApiKey('')
+        setSettingsOpen(false)
+        notify(st.hasKey ? 'Settings saved. Your key is stored encrypted on the server.' : 'Settings saved.')
+      } catch (e) {
+        notify(errorMessage(e), true)
+      }
+      return
+    }
     saveSettings({ model, target, apiKey })
     setSettingsOpen(false)
     notify('Settings saved in this browser.')
+  }
+
+  async function removeSavedKey() {
+    try {
+      const st = await apiPutSettings({ apiKey: '' })
+      setSavedKey({ hasKey: st.hasKey, keyHint: st.keyHint })
+      setKeyTest({ state: '', message: '' })
+      notify('Saved key removed from the server.')
+    } catch (e) {
+      notify(errorMessage(e), true)
+    }
   }
 
   function toggleTheme() {
@@ -193,6 +303,7 @@ function App() {
     try {
       const o = await runOutreach(analysis, fixResult, { company: company.trim() || undefined, referrerName: referrer.trim() || undefined, jobUrl: jobUrl.trim() || undefined }, currentSettings())
       setDrafts(o)
+      void persistRun(analysis, fixResult, o, historyId)
       notify(o.source === 'ai' ? 'Drafts are ready. Edit them before you send them yourself.' : 'The AI drafts did not pass the honesty check, so a plain template was used.')
     } catch (e) {
       notify(errorMessage(e), true)
@@ -227,6 +338,9 @@ function App() {
   }
 
   const needsFix = scored && !fixed && finalScore < target
+  const privacyNote = serverStore
+    ? 'Your resume is sent to our server and Google Gemini (through OpenRouter) to analyse it. Each run is saved to your private workspace history so you can reopen it; delete it any time from History.'
+    : 'Your resume is sent to our server and Google Gemini (through OpenRouter when you add a key) to analyse it. Nothing is stored.'
 
   return (
     <div className="app-shell" data-theme={theme}>
@@ -237,6 +351,7 @@ function App() {
           <button className="rail-button" aria-label="Resume files" onClick={() => notify('Your resume library is coming soon.')}><FileText size={19} /></button>
           <button className="rail-button" aria-label="Help" onClick={() => notify('This score is an estimate, not a hiring guarantee.')}><CircleHelp size={19} /></button>
         </div>
+        <button className="rail-button" aria-label="History" title="History" onClick={openHistoryList}><History size={19} /></button>
         <button className="rail-button rail-bottom" aria-label="Settings" onClick={() => setSettingsOpen(true)}><Settings2 size={19} /></button>
       </aside>
 
@@ -325,7 +440,7 @@ function App() {
               <div className="requirement-pills">{analysis?.jd.yearsRequired ? <span>{analysis.jd.yearsRequired}+ years</span> : null}{jdReqs.map((r) => <span key={r}>{r}</span>)}</div>
             </div>
             <button className="score-button" onClick={() => void runScore()} disabled={busy !== ''}><Sparkles size={16} /> {busy === 'scoring' ? 'Analysing…' : scored ? 'Update match score' : 'Score my resume'} <ArrowRight size={16} /></button>
-            <p className="privacy-copy"><LockKeyhole size={13} /> Your resume is sent to our server and Google Gemini (through OpenRouter when you add a key) to analyse it. Nothing is stored.</p>
+            <p className="privacy-copy"><LockKeyhole size={13} /> {privacyNote}</p>
           </article>
 
           <article className="panel result-panel">
@@ -398,7 +513,8 @@ function App() {
         <footer className="page-footer"><span>Made for honest, human job searches.</span><span>Kindred <i>·</i> Your work, in your words.</span></footer>
       </main>
 
-      {settingsOpen && <div className="modal-backdrop" onClick={(event) => event.target === event.currentTarget && setSettingsOpen(false)}><section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div className="modal-head"><div><div className="eyebrow"><span className="eyebrow-line" /> PREFERENCES</div><h2 id="settings-title">Make it yours.</h2><p>Adjust how your match report works.</p></div><button className="icon-button" onClick={() => setSettingsOpen(false)} aria-label="Close settings"><X size={18} /></button></div><label className="modal-label">MODEL<select value={model} onChange={(event) => setModel(event.target.value)}>{(MODEL_OPTIONS.includes(model as never) ? MODEL_OPTIONS : [model, ...MODEL_OPTIONS]).map((m) => <option key={m}>{m}</option>)}</select></label><label className="modal-label">OPENROUTER API KEY <span>optional when the server has its own key</span><input type="password" autoComplete="off" spellCheck={false} placeholder="sk-or-v1-…" value={apiKey} onChange={(event) => { setApiKey(event.target.value); setKeyTest({ state: '', message: '' }) }} /></label><div className="key-test-row"><button type="button" className="cancel-button" onClick={testKey} disabled={keyTest.state === 'testing'}>{keyTest.state === 'testing' ? 'Testing…' : 'Test key'}</button>{keyTest.message && <span className={`key-test ${keyTest.state}`} role="status">{keyTest.message}</span>}</div><p className="modal-hint">Your key stays in this browser and is sent only to this app's server, which uses it for your request and does not store it.</p><label className="modal-label">TARGET SCORE <div className="target-control"><input type="range" min="50" max="95" step="5" value={target} onChange={(event) => setTarget(Number(event.target.value))} /><b>{target}</b></div></label><div className="modal-privacy"><ShieldCheck size={16} /><span><b>Your resume stays yours.</b> Your resume is sent to our server and Google Gemini (through OpenRouter when you add a key) to analyse it. Nothing is stored.</span></div><div className="modal-actions"><button className="cancel-button" onClick={() => setSettingsOpen(false)}>Cancel</button><button className="save-button" onClick={save}>Save preferences <ArrowRight size={15} /></button></div></section></div>}
+      {historyOpen && <div className="modal-backdrop" onClick={(event) => event.target === event.currentTarget && setHistoryOpen(false)}><section className="settings-modal history-modal" role="dialog" aria-modal="true" aria-labelledby="history-title"><div className="modal-head"><div><div className="eyebrow"><span className="eyebrow-line" /> HISTORY</div><h2 id="history-title">Your role packs.</h2><p>{serverStore ? 'Runs saved in this workspace, newest first.' : 'History needs the server database, which is not available.'}</p></div><button className="icon-button" onClick={() => setHistoryOpen(false)} aria-label="Close history"><X size={18} /></button></div>{serverStore && (historyItems.length ? <ul className="history-list">{historyItems.map((h) => <li key={h.id} className={h.id === historyId ? 'current' : ''}><button className="history-open" onClick={() => openHistoryItem(h.id)}><b>{h.roleTitle || 'Untitled role'}{h.company ? ` · ${h.company}` : ''}</b><small>{new Date(h.createdAt).toLocaleString()} · score {h.scoreBefore ?? '–'}{h.scoreAfter != null ? ` → ${h.scoreAfter}` : ''}</small></button><button className="icon-button" aria-label={`Delete ${h.roleTitle}`} onClick={() => deleteHistoryItem(h.id)}><Trash2 size={15} /></button></li>)}</ul> : <p className="modal-hint">Nothing saved yet. Score a resume and it appears here.</p>)}</section></div>}
+      {settingsOpen && <div className="modal-backdrop" onClick={(event) => event.target === event.currentTarget && setSettingsOpen(false)}><section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div className="modal-head"><div><div className="eyebrow"><span className="eyebrow-line" /> PREFERENCES</div><h2 id="settings-title">Make it yours.</h2><p>Adjust how your match report works.</p></div><button className="icon-button" onClick={() => setSettingsOpen(false)} aria-label="Close settings"><X size={18} /></button></div><label className="modal-label">MODEL<select value={model} onChange={(event) => setModel(event.target.value)}>{(MODEL_OPTIONS.includes(model as never) ? MODEL_OPTIONS : [model, ...MODEL_OPTIONS]).map((m) => <option key={m}>{m}</option>)}</select></label><label className="modal-label">OPENROUTER API KEY <span>{savedKey.hasKey ? `saved on the server (${savedKey.keyHint ?? '…'}); paste a new one to replace it` : 'optional when the server has its own key'}</span><input type="password" autoComplete="off" spellCheck={false} placeholder={savedKey.hasKey ? `Saved ${savedKey.keyHint ?? ''}` : 'sk-or-v1-…'} value={apiKey} onChange={(event) => { setApiKey(event.target.value); setKeyTest({ state: '', message: '' }) }} /></label><div className="key-test-row"><button type="button" className="cancel-button" onClick={testKey} disabled={keyTest.state === 'testing'}>{keyTest.state === 'testing' ? 'Testing…' : 'Test key'}</button>{savedKey.hasKey && <button type="button" className="text-button" onClick={removeSavedKey}>Remove saved key</button>}{keyTest.message && <span className={`key-test ${keyTest.state}`} role="status">{keyTest.message}</span>}</div><p className="modal-hint">{serverStore ? 'On save, your key is stored encrypted on the server for this workspace and used for your requests. It is never shown again.' : "Your key stays in this browser and is sent only to this app's server, which uses it for your request and does not store it."}</p><label className="modal-label">TARGET SCORE <div className="target-control"><input type="range" min="50" max="95" step="5" value={target} onChange={(event) => setTarget(Number(event.target.value))} /><b>{target}</b></div></label><div className="modal-privacy"><ShieldCheck size={16} /><span><b>Your resume stays yours.</b> {privacyNote}</span></div><div className="modal-actions"><button className="cancel-button" onClick={() => setSettingsOpen(false)}>Cancel</button><button className="save-button" onClick={save}>Save preferences <ArrowRight size={15} /></button></div></section></div>}
       {toast && <div className="toast" role="status" style={toastError ? { background: '#7a2e2e', color: '#fff' } : undefined}><CheckCircle2 size={16} />{toast}</div>}
     </div>
   )

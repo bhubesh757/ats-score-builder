@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     ALLOW_CLIENT_KEYS: bool = True
     # Folder with the built frontend (index.html). Empty: API only.
     STATIC_DIR: str = ""
+    # PostgreSQL for settings, role pack history and the usage log. Empty: storage endpoints answer 503.
+    DATABASE_URL: str = ""
+    # Fernet key (base64, 32 bytes) that encrypts saved API keys. Empty: keys cannot be saved on the server.
+    SETTINGS_SECRET: str = ""
 
     @field_validator("ALLOWED_MODELS", "CORS_ORIGINS", mode="before")
     @classmethod

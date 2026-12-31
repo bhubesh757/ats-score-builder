@@ -4,6 +4,7 @@ import {
   type AnalyzeResult, type FitResult, type JD, type Outreach, type Resume, type RewriteResult,
 } from '../ai/schemas'
 import type { ScoreReport } from '../score/scorer'
+import { workspaceSecret } from '../lib/workspace'
 
 /** Models the server accepts (it validates against its own allowlist too). */
 export const DEFAULT_MODEL = 'gemini-3.8-flash'
@@ -14,7 +15,7 @@ export const API_BASE: string = (import.meta.env.VITE_API_URL ?? '').replace(/\/
 
 export type ApiErrorKind =
   | 'no_key' | 'auth' | 'quota' | 'server' | 'network' | 'not_found'
-  | 'schema_unsupported' | 'invalid_response' | 'bad_request'
+  | 'schema_unsupported' | 'invalid_response' | 'bad_request' | 'storage_disabled'
 
 export class ApiError extends Error {
   kind: ApiErrorKind
@@ -31,13 +32,22 @@ export class ApiError extends Error {
 export interface ApiOptions { fetch?: typeof fetch; baseUrl?: string; model?: string; apiKey?: string }
 
 async function post<T>(path: string, body: unknown, schema: z.ZodType<T>, opts: ApiOptions): Promise<T> {
+  return request('POST', path, { ...(body as object), model: opts.model }, schema, opts)
+}
+
+/** Every call carries the browser's workspace secret (X-Workspace) and, when set, the user's key (X-LLM-Key). */
+async function request<T>(method: string, path: string, body: unknown, schema: z.ZodType<T> | null, opts: ApiOptions): Promise<T> {
   const f = opts.fetch ?? fetch
   let res: Response
   try {
     res = await f(`${opts.baseUrl ?? API_BASE}${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(opts.apiKey?.trim() ? { 'X-LLM-Key': opts.apiKey.trim() } : {}) },
-      body: JSON.stringify({ ...(body as object), model: opts.model }),
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Workspace': workspaceSecret(),
+        ...(opts.apiKey?.trim() ? { 'X-LLM-Key': opts.apiKey.trim() } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
   } catch {
     throw new ApiError('network', 'Could not reach the server. Check your connection and try again.')
@@ -49,6 +59,7 @@ async function post<T>(path: string, body: unknown, schema: z.ZodType<T>, opts: 
     const e = (json as { error?: { kind?: ApiErrorKind; message?: string } } | undefined)?.error
     throw new ApiError(e?.kind ?? 'server', e?.message ?? `The server returned an error (${res.status}).`, res.status)
   }
+  if (schema === null) return undefined as T
   const parsed = schema.safeParse(json)
   if (!parsed.success) throw new ApiError('invalid_response', 'The server returned a response that could not be understood.', res.status)
   return parsed.data
@@ -83,3 +94,39 @@ export const apiOutreach = (
   args: { resume: Resume; jd: JD } & OutreachInput,
   opts: ApiOptions = {},
 ): Promise<Outreach> => post('/api/outreach', args, OutreachSchema, opts)
+
+// ---------- storage (PostgreSQL on the server, per workspace) ----------
+
+export const SavedSettingsSchema = z.object({
+  model: z.string().nullable(), target: z.number().nullable(), hasKey: z.boolean(), keyHint: z.string().nullable(),
+})
+export type SavedSettings = z.infer<typeof SavedSettingsSchema>
+
+/** Throws ApiError('storage_disabled') when the server has no database. */
+export const apiGetSettings = (opts: ApiOptions = {}): Promise<SavedSettings> =>
+  request('GET', '/api/settings', undefined, SavedSettingsSchema, opts)
+
+/** apiKey: a new key (encrypted on the server), '' removes the saved key, undefined keeps it. */
+export const apiPutSettings = (s: { model?: string; target?: number; apiKey?: string }, opts: ApiOptions = {}): Promise<SavedSettings> =>
+  request('PUT', '/api/settings', s, SavedSettingsSchema, opts)
+
+export const HistoryItemSchema = z.object({
+  id: z.string(), createdAt: z.string(), company: z.string(), roleTitle: z.string(),
+  scoreBefore: z.number().nullable(), scoreAfter: z.number().nullable(),
+})
+export type HistoryItem = z.infer<typeof HistoryItemSchema>
+const HistoryListSchema = z.object({ items: z.array(HistoryItemSchema) })
+const HistoryFullSchema = HistoryItemSchema.extend({ data: z.record(z.string(), z.unknown()) })
+export type HistoryFull = z.infer<typeof HistoryFullSchema>
+export interface HistoryIn { company: string; roleTitle: string; scoreBefore: number | null; scoreAfter: number | null; data: Record<string, unknown> }
+
+export const apiHistoryList = (opts: ApiOptions = {}): Promise<HistoryItem[]> =>
+  request('GET', '/api/history', undefined, HistoryListSchema, opts).then((r) => r.items)
+export const apiHistoryGet = (id: string, opts: ApiOptions = {}): Promise<HistoryFull> =>
+  request('GET', `/api/history/${encodeURIComponent(id)}`, undefined, HistoryFullSchema, opts)
+export const apiHistoryAdd = (item: HistoryIn, opts: ApiOptions = {}): Promise<HistoryItem> =>
+  request('POST', '/api/history', item, HistoryItemSchema, opts)
+export const apiHistoryUpdate = (id: string, item: HistoryIn, opts: ApiOptions = {}): Promise<void> =>
+  request('PUT', `/api/history/${encodeURIComponent(id)}`, item, null, opts)
+export const apiHistoryDelete = (id: string, opts: ApiOptions = {}): Promise<void> =>
+  request('DELETE', `/api/history/${encodeURIComponent(id)}`, undefined, null, opts)

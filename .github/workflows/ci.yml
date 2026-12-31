@@ -66,7 +66,8 @@ jobs:
       - run: npm ci
       - run: npm run build
         env:
-          VITE_API_URL: https://ats-score-builder-api.onrender.com
+          # The API on nova through its named Cloudflare tunnel (repo variable ATS_API_URL, e.g. https://ats-api.example.com).
+          VITE_API_URL: ${{ vars.ATS_API_URL || 'https://ats-score-builder-api.onrender.com' }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
