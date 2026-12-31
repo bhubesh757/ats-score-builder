@@ -54,7 +54,7 @@ export function PeopleResult({ people }: { people: People }) {
           </li>
         ))}
       </ul>
-      {everyone && <p><a className="jr-link" href={everyone} target="_blank" rel="noopener noreferrer">Everyone at {people.company} on LinkedIn <ExternalLink size={11} aria-hidden="true" /></a></p>}
+      {everyone && <p className="jr-people-all"><a className="jr-link" href={everyone} target="_blank" rel="noopener noreferrer">Everyone at {people.company} on LinkedIn <ExternalLink size={11} aria-hidden="true" /></a></p>}
       {people.note && <>
         <h4>Connection note</h4>
         <label className="jr-field"><span>Their first name</span>

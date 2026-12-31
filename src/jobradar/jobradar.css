@@ -270,3 +270,5 @@
 .jr-fit-score b{display:block;font-size:var(--fs-lg)}
 .jr-fit-score span.jr-dim{display:block}
 .jr-reqs{margin:0;padding-left:16px}
+
+.jr-people-all { margin: 4px 0 20px; }
