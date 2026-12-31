@@ -224,3 +224,7 @@ p.key-test{margin:7px 0 0}
 .app-shell[data-theme='dark'] .format-buttons button:hover{background:#4f8a5c;border-color:#4f8a5c;color:#fff}
 .app-shell[data-theme='dark'] .preview-tools span{color:#8f9b90}
 .app-shell[data-theme='dark'] .text-button:focus-visible,.app-shell[data-theme='dark'] .format-buttons button:focus-visible{outline-color:#8fc091}
+.upload-card.dragging{border:1.5px dashed #5b8a65;background:#eef7ee;box-shadow:0 0 0 4px #e1efe1}
+.upload-card.dragging .upload-copy b{color:#3f6a4a}
+.app-shell[data-theme='dark'] .upload-card.dragging{border-color:#8fc091;background:#1d2d21;box-shadow:0 0 0 4px #223626}
+.app-shell[data-theme='dark'] .upload-card.dragging .upload-copy b{color:#afd2af}

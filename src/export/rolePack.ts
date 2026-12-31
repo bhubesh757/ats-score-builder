@@ -1,12 +1,12 @@
 import type { Change, JD, Outreach, Resume } from '../ai/schemas'
 import { estimateChances, type ChanceEstimate } from '../estimate/oa'
 import type { Gap } from '../fix/fixer'
-import { diffLines, resumeToText } from '../lib/resumeText'
+import { resumeToText } from '../lib/resumeText'
 import type { ScoreReport } from '../score/scorer'
-import { CATEGORY_LABELS, type Category } from '../score/weights'
 import { buildDocx } from './docx'
+import { blocksToLatex } from './latex'
 import { buildPdf } from './pdf'
-import { blocksToMarkdown, resumeToBlocks, textToBlocks } from './resumeDoc'
+import { blocksToMarkdown, fileSafe, outreachToBlocks, resumeToBlocks, textToBlocks } from './resumeDoc'
 import { createZip, type ZipEntry } from './zip'
 
 /** Everything one role's pack is built from. `tailored`/`after` equal the originals when no rewrite was needed. */
@@ -29,17 +29,19 @@ export interface RolePackInput {
 
 export interface RolePack { folder: string; fileName: string; files: ZipEntry[]; estimate: ChanceEstimate; bytes: Uint8Array }
 
-const CATS: Category[] = ['keywords', 'requirements', 'experience', 'parse', 'impact', 'readability']
-
 export function slug(s: string): string {
   return s.normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/[\s_]+/g, '-').replace(/-+/g, '-').slice(0, 40) || 'role'
 }
 
-export function packFolder(jd: JD, company: string | undefined, when: Date): string {
-  const comp = company?.trim() || jd.company?.trim() || 'Company'
-  const day = when.toISOString().slice(0, 10)
-  return `${slug(comp)}_${slug(jd.title || 'Role')}_${day}`
+const companyOrRole = (jd: JD, company?: string) => company?.trim() || jd.company?.trim() || jd.title?.trim() || 'Role'
+
+/** `<Name>_<Company or Role>_<date>` */
+export function packFolder(name: string, jd: JD, company: string | undefined, when: Date): string {
+  return `${fileSafe(name) || 'Resume'}_${fileSafe(companyOrRole(jd, company)) || 'Role'}_${when.toISOString().slice(0, 10)}`
 }
+
+export const cvFileName = (name: string, ext: string) => `CV_${fileSafe(name) || 'Resume'}_Tailored.${ext}`
+export const outreachFileName = (company: string, ext: string) => `Outreach_${fileSafe(company) || 'Role'}.${ext}`
 
 export function resumeToMarkdown(r: Resume): string {
   return blocksToMarkdown(resumeToBlocks(r))
@@ -53,146 +55,73 @@ export function tailoredFiles(r: Resume, editedText?: string | null, when: Date 
   return {
     txt: (edited ?? resumeToText(r)) + '\n',
     md: blocksToMarkdown(blocks),
+    tex: blocksToLatex(blocks),
     docx: () => buildDocx(blocks, when),
-    pdf: () => buildPdf(blocks, { title: `${title} - Resume` }),
+    pdf: () => buildPdf(blocks, { title: `${title} - CV` }),
   }
 }
 
-function atsReport(i: RolePackInput): string {
-  const { before: b, after: a } = i
-  const L = [
-    `# ATS report: ${i.jd.title || 'role'}`,
-    '',
-    `**Score: ${b.total} → ${a.total} / 100** (${a.total - b.total >= 0 ? '+' : ''}${a.total - b.total})`,
-    '',
-    'This score is an estimate from fixed rules. Every employer\'s ATS works differently.',
-    '',
-    '| Category | Before | After | Max |',
-    '| --- | --- | --- | --- |',
-    ...CATS.map((c) => `| ${CATEGORY_LABELS[c]} | ${Math.round(b.breakdown[c].score)} | ${Math.round(a.breakdown[c].score)} | ${a.breakdown[c].max} |`),
-    '',
-    `## Matched keywords (${a.matchedKeywords.length})`,
-    '',
-    a.matchedKeywords.join(', ') || 'None',
-    '',
-    `## Still missing (${a.missingKeywords.length})`,
-    '',
-    ...(a.missingKeywords.length
-      ? a.missingKeywords.map((m) => `- ${m.term} (+${m.points}) ${m.evidenceInResume ? '— your resume supports it in meaning; state it plainly' : '— add only if you really have it'}`)
-      : ['None']),
-    '',
-    '## Requirements',
-    '',
-    ...(a.requirements.length
-      ? a.requirements.map((r) => `- ${r.status === 'met' ? '✔' : r.status === 'partial' ? '◐' : '✘'} ${r.requirement}${r.evidence ? ` — "${r.evidence}"` : ''}`)
-      : ['The job description lists no explicit must-haves.']),
-  ]
+/** The referral email and both LinkedIn drafts as one document (three headed sections). */
+export function outreachFiles(o: Outreach, company: string, when: Date = new Date()) {
+  const blocks = outreachToBlocks(o, company)
+  return {
+    docx: () => buildDocx(blocks, when),
+    pdf: () => buildPdf(blocks, { title: `Outreach drafts${company ? ` - ${company}` : ''}` }),
+  }
+}
+
+function readme(i: RolePackInput, e: ChanceEstimate, names: { cv: string; tex: string; outreach: string[] }, when: Date): string {
+  const company = i.company?.trim() || i.jd.company?.trim()
+  const r = (x: { low: number; high: number; band: string }) => `${x.low}-${x.high}% (${x.band})`
   const gaps = i.gaps.filter((g, n) => i.gaps.findIndex((x) => x.term.toLowerCase() === g.term.toLowerCase()) === n)
-  if (gaps.length) L.push('', '## Honest gaps', '', ...gaps.map((g) => `- **${g.term}:** ${g.reason}`))
-  if (a.topFixes.length) L.push('', '## Top fixes', '', ...a.topFixes.map((f) => `- ${f}`))
-  return L.join('\n') + '\n'
+  const L = [
+    `Role pack: ${i.jd.title || 'Role'}${company ? ` at ${company}` : ''}`,
+    `Generated ${when.toISOString().slice(0, 16).replace('T', ' ')} UTC by ats-score-builder.`,
+    ...(i.jobUrl ? [`Job link: ${i.jobUrl}`] : []),
+    '',
+    `ATS score: ${i.before.total} -> ${i.after.total} / 100 (estimate; every employer's ATS works differently)`,
+    `OA chance: ${r(e.oa)} cold, ${r(e.withReferral.oa)} with a referral (estimate)`,
+    `Shortlist chance: ${r(e.shortlist)} cold, ${r(e.withReferral.shortlist)} with a referral (estimate)`,
+    '',
+    'FILES',
+    `- ${names.cv}: your tailored CV, ready to upload`,
+    `- ${names.tex}: the same CV as Overleaf LaTeX`,
+    ...(names.outreach.length
+      ? [`- ${names.outreach.join(' / ')}: referral email, LinkedIn connection note and LinkedIn message (drafts; edit, then send them yourself)`]
+      : ['- Outreach drafts are not included: draft them in the app first, then download the pack again.']),
+    '',
+    'CHANGES MADE',
+    ...(i.changes.length ? i.changes.map((c) => `- ${c.field}: ${c.reason}`) : ['- None: your original resume was kept.']),
+    ...(i.guardViolations?.length ? [`- The AI rewrite was blocked and your original was kept: ${i.guardViolations.join('; ')}`] : []),
+    '',
+    'HONEST GAPS (add only what you really have)',
+    ...(gaps.length ? gaps.map((g) => `- ${g.term}: ${g.reason}`) : ['- None found.']),
+    '',
+    'Open the .tex in Overleaf: New Project → Upload Project, or paste into main.tex; compile with pdfLaTeX.',
+    '',
+  ]
+  return L.join('\n')
 }
 
-function changesDoc(i: RolePackInput): string {
-  const diff = diffLines(resumeToText(i.original), resumeToText(i.tailored)).filter((l) => l.kind !== 'same')
-  const L = ['# What changed', '']
-  if (!diff.length) L.push('No changes: the original resume was kept.')
-  else L.push('```diff', ...diff.map((l) => `${l.kind === 'added' ? '+' : '-'} ${l.text}`), '```')
-  if (i.changes.length) L.push('', '## Why', '', ...i.changes.map((c) => `- **${c.field}:** ${c.reason}`))
-  L.push('', '## Fabrication check', '')
-  L.push(i.guardViolations?.length
-    ? `The AI rewrite was blocked and your original was kept: ${i.guardViolations.join('; ')}`
-    : 'Passed: no new employers, titles, dates, numbers, certifications or unconfirmed skills.')
-  return L.join('\n') + '\n'
-}
-
-function estimateDoc(e: ChanceEstimate, jd: JD): string {
-  const r = (x: { low: number; high: number; band: string }) => `${x.low}–${x.high}% (${x.band})`
-  return [
-    `# Shortlist and OA chance: ${jd.title || 'role'}`,
-    '',
-    `> ${e.label}`,
-    '',
-    '| | Cold application | With a referral |',
-    '| --- | --- | --- |',
-    `| Shortlisted | ${r(e.shortlist)} | ${r(e.withReferral.shortlist)} |`,
-    `| Online assessment (OA) | ${r(e.oa)} | ${r(e.withReferral.oa)} |`,
-    '',
-    `Fit index: ${e.fitIndex} (45% ATS score, 30% must-haves met, 15% years, 10% parse health).`,
-    '',
-    '## What helps',
-    '',
-    ...(e.helps.length ? e.helps.map((x) => `- ${x}`) : ['- Nothing stands out yet.']),
-    '',
-    '## What hurts',
-    '',
-    ...(e.hurts.length ? e.hurts.map((x) => `- ${x}`) : ['- Nothing stands out.']),
-    '',
-    '## Next steps',
-    '',
-    ...e.nextSteps.map((x) => `- ${x}`),
-    '',
-  ].join('\n')
-}
-
+/**
+ * One flat folder per role: the tailored CV (PDF + LaTeX), the outreach drafts (DOCX + PDF, when drafted) and a
+ * short README.txt.
+ */
 export function buildRolePack(i: RolePackInput): RolePack {
   const when = i.generatedAt ?? new Date()
-  const folder = packFolder(i.jd, i.company, when)
+  const name = i.tailored.name || i.original.name
+  const folder = packFolder(name, i.jd, i.company, when)
   const estimate = estimateChances(i.after, i.jd)
-  const o = i.outreach
-  const f = (name: string, data: string | Uint8Array): ZipEntry => ({ name: `${folder}/${name}`, data })
-  const tailored = tailoredFiles(i.tailored, i.editedText, when)
-  const draftNote = 'DRAFT. Review and edit before you send it yourself. This app never sends anything.\n\n'
-  const files: ZipEntry[] = [
-    f('README.md', [
-      `# Role pack: ${i.jd.title || 'Role'}${i.company || i.jd.company ? ` at ${i.company || i.jd.company}` : ''}`,
-      '',
-      `Generated ${when.toISOString().slice(0, 16).replace('T', ' ')} UTC by ats-score-builder.`,
-      i.jobUrl ? `Job link: ${i.jobUrl}` : '',
-      '',
-      `- ATS score: ${i.before.total} → ${i.after.total} / 100 (estimate)`,
-      `- Shortlist chance: ${estimate.shortlist.low}–${estimate.shortlist.high}% cold, ${estimate.withReferral.shortlist.low}–${estimate.withReferral.shortlist.high}% with a referral (estimate)`,
-      `- OA chance: ${estimate.oa.low}–${estimate.oa.high}% cold (estimate)`,
-      '',
-      '| File | What it is |',
-      '| --- | --- |',
-      '| resume_tailored.docx / .pdf | Your tailored resume, ready to upload (single column, real text) |',
-      '| resume_tailored.md / .txt | Your resume tailored to this job description, with no invented facts |',
-      '| resume_original.txt | The resume you uploaded, as parsed |',
-      '| changes.md | Line-by-line diff and the reason for each change |',
-      '| ats_report.md | ATS score before and after, keywords, requirements, gaps |',
-      '| oa_estimate.md | Shortlist and OA chance estimate with reasons |',
-      '| referral_email.txt | Draft referral request email |',
-      '| linkedin_note.txt | Draft LinkedIn connection note (300 characters or fewer) |',
-      '| linkedin_message.txt | Draft LinkedIn message for after you connect |',
-      '| pack.json | All of the above as data |',
-      '',
-    ].filter((x, n, a) => x !== '' || a[n - 1] !== '').join('\n')),
-    f('resume_tailored.docx', tailored.docx()),
-    f('resume_tailored.pdf', tailored.pdf()),
-    f('resume_tailored.md', tailored.md),
-    f('resume_tailored.txt', tailored.txt),
-    f('resume_original.txt', resumeToText(i.original) + '\n'),
-    f('changes.md', changesDoc(i)),
-    f('ats_report.md', atsReport(i)),
-    f('oa_estimate.md', estimateDoc(estimate, i.jd)),
-  ]
-  if (o) {
-    files.push(
-      f('referral_email.txt', `${draftNote}Subject: ${o.referralEmail.subject}\n\n${o.referralEmail.body}\n`),
-      f('linkedin_note.txt', `${draftNote}${o.linkedinNote}\n\n(${o.linkedinNote.length} of 300 characters)\n`),
-      f('linkedin_message.txt', `${draftNote}${o.linkedinMessage}\n`),
-    )
+  const f = (file: string, data: string | Uint8Array): ZipEntry => ({ name: `${folder}/${file}`, data })
+  const cv = tailoredFiles(i.tailored, i.editedText, when)
+  const names = { cv: cvFileName(name, 'pdf'), tex: cvFileName(name, 'tex'), outreach: [] as string[] }
+  const files: ZipEntry[] = [f(names.cv, cv.pdf()), f(names.tex, cv.tex)]
+  if (i.outreach) {
+    const company = companyOrRole(i.jd, i.company)
+    const o = outreachFiles(i.outreach, company, when)
+    names.outreach = [outreachFileName(company, 'docx'), outreachFileName(company, 'pdf')]
+    files.push(f(names.outreach[0], o.docx()), f(names.outreach[1], o.pdf()))
   }
-  files.push(f('pack.json', JSON.stringify({
-    role: { title: i.jd.title, company: i.company || i.jd.company || null, jobUrl: i.jobUrl || null },
-    generatedAt: when.toISOString(),
-    score: { before: i.before.total, after: i.after.total },
-    estimate,
-    outreach: o ? { referralEmail: o.referralEmail, linkedinNote: o.linkedinNote, linkedinMessage: o.linkedinMessage, source: o.source } : null,
-    tailoredResume: i.tailored,
-    changes: i.changes,
-    gaps: i.gaps,
-  }, null, 2) + '\n'))
+  files.push(f('README.txt', readme(i, estimate, names, when)))
   return { folder, fileName: `${folder}.zip`, files, estimate, bytes: createZip(files, when) }
 }

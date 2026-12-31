@@ -50,6 +50,11 @@ Legend: [x] done, [ ] open.
 - [x] Preferences: provider and model pickers (grouped, filter, custom id), key per provider, Get a key, Test key
 - [x] Tailored resume download as DOCX, PDF, TXT, Markdown; edit before download; DOCX/PDF in the role pack
 
+## 0.4.0: lean role pack, Overleaf CV, drag and drop
+- [x] Drag and drop resume upload
+- [x] Role pack = CV PDF + CV Overleaf .tex (user's template) + Outreach DOCX + Outreach PDF + README.txt
+- [x] CV PDF styled like the Overleaf template (grey section bars, right-aligned dates, bold lead-ins)
+
 ## Later (not done)
 - [ ] PDF / DOCX export of the tailored resume inside the pack (text and Markdown today)
 - [ ] Anthropic provider

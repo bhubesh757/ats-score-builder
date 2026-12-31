@@ -1,6 +1,6 @@
 [project]
 name = "ats-score-builder-api"
-version = "0.3.0"
+version = "0.4.0"
 description = "AI-calls-only backend for the ATS score builder (Gemini client, prompts, fabrication guard)."
 requires-python = ">=3.12"
 dependencies = [

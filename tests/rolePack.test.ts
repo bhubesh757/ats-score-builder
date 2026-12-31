@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Outreach, Resume, RewriteResult } from '../src/ai/schemas'
 import { band, estimateChances, requirementRatio, yearsFactor, ESTIMATE_LABEL } from '../src/estimate/oa'
-import { buildRolePack, packFolder, resumeToMarkdown, slug } from '../src/export/rolePack'
+import { buildRolePack, cvFileName, outreachFileName, packFolder, resumeToMarkdown, slug } from '../src/export/rolePack'
 import { crc32, createZip, readZip, safeEntryName } from '../src/export/zip'
 import { analyze, fix, outreach, rolePack } from '../src/pipeline'
 import { scoreResume, type ScoreReport } from '../src/score/scorer'
@@ -102,57 +102,88 @@ describe('shortlist and OA estimate', () => {
 /* ---------- role pack ---------- */
 
 describe('role pack', () => {
-  it('names the folder after company, role and date', () => {
+  it('names the folder <Name>_<Company or Role>_<date> and the files after the candidate and company', () => {
     expect(slug('Site Reliability Engineer I, AI/ML')).toBe('Site-Reliability-Engineer-I-AIML')
-    expect(packFolder(backendJd, 'Acme Corp', NOW)).toBe('Acme-Corp_Backend-Engineer_2026-12-20')
-    expect(packFolder({ ...backendJd, title: '' }, undefined, NOW)).toBe('Halcyon-Cloud_Role_2026-12-20')
-    expect(packFolder({ ...backendJd, title: '', company: undefined }, ' ', NOW)).toBe('Company_Role_2026-12-20')
+    expect(packFolder('Priya Raman', backendJd, 'Acme Corp.', NOW)).toBe('Priya_Raman_Acme_Corp_2026-12-20')
+    expect(packFolder('Priya Raman', backendJd, undefined, NOW)).toBe('Priya_Raman_Halcyon_Cloud_2026-12-20')
+    expect(packFolder('', { ...backendJd, company: undefined }, ' ', NOW)).toBe('Resume_Backend_Engineer_2026-12-20')
+    expect(packFolder('Zoë', { ...backendJd, title: '', company: undefined }, '', NOW)).toBe('Zoe_Role_2026-12-20')
+    expect(cvFileName('Priya Raman', 'tex')).toBe('CV_Priya_Raman_Tailored.tex')
+    expect(outreachFileName('Acme & Co', 'docx')).toBe('Outreach_Acme_Co.docx')
   })
 
   it('renders the resume as Markdown with every section', () => {
     const md = resumeToMarkdown(strongResume)
-    for (const h of ['# Priya Raman', '## Skills', '## Experience', '### Senior Software Engineer, Northwind Logistics', '## Education', '## Certifications'])
+    for (const h of ['# Priya Raman', '## Technical Skills', '## Experience', '### Senior Software Engineer, Northwind Logistics', '## Education', '## Certifications'])
       expect(md).toContain(h)
   })
 
-  it('holds the tailored resume, both scores, the estimate and the three drafts', () => {
+  it('holds exactly the CV (PDF + LaTeX), the outreach (DOCX + PDF) and README.txt, flat in one folder', () => {
     const before = weakReport()
     const tailored: Resume = { ...structuredClone(weakResume), summary: 'Marketing coordinator for social media and event planning.' }
     const after = scoreResume({ resume: tailored, jd: marketingJd, fit: weakFit, now: NOW })
     const pack = buildRolePack({
       original: weakResume, tailored, jd: marketingJd, before, after,
-      changes: [{ field: 'summary', before: 'a', after: 'b', reason: 'JD terminology' }], gaps: [],
+      changes: [{ field: 'summary', before: 'a', after: 'b', reason: 'JD terminology' }],
+      gaps: [{ kind: 'keyword', term: 'SEO', reason: 'Not in your resume.', points: 3, canTick: true }],
       outreach: drafts, company: 'Acme', jobUrl: 'https://jobs.example.com/1', generatedAt: NOW,
     })
+    expect(pack.folder).toBe('Jordan_Lee_Acme_2026-12-20')
     const files = readZip(pack.bytes)
     expect(files.every((f) => f.crcOk)).toBe(true)
-    const names = files.map((f) => f.name.split('/')[1])
-    expect(names).toEqual(['README.md', 'resume_tailored.docx', 'resume_tailored.pdf', 'resume_tailored.md', 'resume_tailored.txt', 'resume_original.txt', 'changes.md',
-      'ats_report.md', 'oa_estimate.md', 'referral_email.txt', 'linkedin_note.txt', 'linkedin_message.txt', 'pack.json'])
-    expect(new Set(files.map((f) => f.name.split('/')[0]))).toEqual(new Set([pack.folder]))
+    expect(files.map((f) => f.name)).toEqual([
+      'Jordan_Lee_Acme_2026-12-20/CV_Jordan_Lee_Tailored.pdf',
+      'Jordan_Lee_Acme_2026-12-20/CV_Jordan_Lee_Tailored.tex',
+      'Jordan_Lee_Acme_2026-12-20/Outreach_Acme.docx',
+      'Jordan_Lee_Acme_2026-12-20/Outreach_Acme.pdf',
+      'Jordan_Lee_Acme_2026-12-20/README.txt',
+    ])
+    const raw = (n: string) => pack.files.find((f) => f.name.endsWith(`/${n}`))!.data
     const get = (n: string) => files.find((f) => f.name.endsWith(`/${n}`))!.text
-    expect(get('ats_report.md')).toContain(`**Score: ${before.total} → ${after.total} / 100**`)
-    expect(get('oa_estimate.md')).toContain('Estimate only')
-    expect(get('referral_email.txt')).toMatch(/^DRAFT\. .*\n\nSubject: Referral request/)
-    expect(get('linkedin_note.txt')).toContain(`(${drafts.linkedinNote.length} of 300 characters)`)
-    expect(get('changes.md')).toContain('+ Marketing coordinator for social media and event planning.')
-    expect(get('README.md')).toContain('Job link: https://jobs.example.com/1')
-    expect(get('README.md')).toContain('resume_tailored.docx / .pdf')
-    const pdf = pack.files.find((f) => f.name.endsWith('/resume_tailored.pdf'))!.data as Uint8Array
-    expect(new TextDecoder('latin1').decode(pdf.subarray(0, 5))).toBe('%PDF-')
-    const docx = readZip(pack.files.find((f) => f.name.endsWith('/resume_tailored.docx'))!.data as Uint8Array)
-    expect(docx.find((e) => e.name === 'word/document.xml')!.text).toContain(tailored.name)
-    const json = JSON.parse(get('pack.json'))
-    expect(json.score).toEqual({ before: before.total, after: after.total })
-    expect(json.role.company).toBe('Acme')
+    const latin1 = (b: Uint8Array) => Array.from(b, (x) => String.fromCharCode(x)).join('')
+
+    const cv = latin1(raw('CV_Jordan_Lee_Tailored.pdf') as Uint8Array)
+    expect(cv.startsWith('%PDF-')).toBe(true)
+    expect(cv).toContain('(Jordan Lee)')
+    expect(cv).toContain('Marketing coordinator for social media')
+    expect(get('CV_Jordan_Lee_Tailored.tex')).toContain('{\\LARGE\\bfseries Jordan Lee}')
+    expect(get('CV_Jordan_Lee_Tailored.tex')).toContain('Marketing coordinator for social media and event planning.')
+
+    const doc = readZip(raw('Outreach_Acme.docx') as Uint8Array).find((e) => e.name === 'word/document.xml')!.text
+    for (const h of ['Referral email', 'LinkedIn connection note', 'LinkedIn message']) expect(doc).toContain(`<w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t xml:space="preserve">${h}</w:t>`)
+    expect(doc).toContain(drafts.referralEmail.subject)
+    expect(doc).toContain('Would you refer me?')
+    expect(doc).toContain(drafts.linkedinMessage)
+    const opdf = latin1(raw('Outreach_Acme.pdf') as Uint8Array)
+    expect(opdf).toContain('(LINKEDIN CONNECTION NOTE)')
+    expect(opdf).toContain('Referral request: Backend Engineer at Acme')
+
+    const readme = get('README.txt')
+    expect(readme).toContain(`ATS score: ${before.total} -> ${after.total} / 100`)
+    expect(readme).toContain(`OA chance: ${pack.estimate.oa.low}-${pack.estimate.oa.high}% (${pack.estimate.oa.band})`)
+    expect(readme).toContain('- summary: JD terminology')
+    expect(readme).toContain('- SEO: Not in your resume.')
+    expect(readme).toContain('Job link: https://jobs.example.com/1')
+    expect(readme).toContain('Open the .tex in Overleaf: New Project → Upload Project, or paste into main.tex; compile with pdfLaTeX')
+    expect(readme).not.toContain('Outreach drafts are not included')
   })
 
-  it('works without drafts or a rewrite (score already at target)', () => {
+  it('without drafts it leaves the outreach files out and says so', () => {
     const r = strongReport()
     const pack = buildRolePack({ original: strongResume, tailored: strongResume, jd: backendJd, before: r, after: r, changes: [], gaps: [], generatedAt: NOW })
-    const names = readZip(pack.bytes).map((f) => f.name.split('/')[1])
-    expect(names).not.toContain('referral_email.txt')
-    expect(readZip(pack.bytes).find((f) => f.name.endsWith('changes.md'))!.text).toContain('No changes')
+    const files = readZip(pack.bytes)
+    expect(files.map((f) => f.name.split('/')[1])).toEqual(['CV_Priya_Raman_Tailored.pdf', 'CV_Priya_Raman_Tailored.tex', 'README.txt'])
+    const readme = files.find((f) => f.name.endsWith('README.txt'))!.text
+    expect(readme).toContain('Outreach drafts are not included')
+    expect(readme).toContain('None: your original resume was kept.')
+  })
+
+  it('uses the user edits for the CV files', () => {
+    const r = strongReport()
+    const pack = buildRolePack({ original: strongResume, tailored: strongResume, jd: backendJd, before: r, after: r, changes: [], gaps: [], generatedAt: NOW, editedText: 'Priya Raman\n\nSUMMARY\nEdited by hand.' })
+    const tex = readZip(pack.bytes).find((f) => f.name.endsWith('.tex'))!.text
+    expect(tex).toContain('Edited by hand.')
+    expect(tex).not.toContain('Northwind')
   })
 })
 
@@ -177,18 +208,19 @@ describe('pipeline outreach and role pack', () => {
     expect(call.body.jd.title).toBe(marketingJd.title)
 
     const pack = rolePack(state, fixed, o, { company: 'Acme', now: NOW })
-    const json = JSON.parse(readZip(pack.bytes).find((f) => f.name.endsWith('pack.json'))!.text)
-    expect(json.score).toEqual({ before: fixed.before, after: fixed.after })
-    expect(json.tailoredResume.summary).toBe(fixed.resume.summary)
+    const files = readZip(pack.bytes)
+    expect(files.map((f) => f.name.split('/')[1])).toEqual(['CV_Jordan_Lee_Tailored.pdf', 'CV_Jordan_Lee_Tailored.tex', 'Outreach_Acme.docx', 'Outreach_Acme.pdf', 'README.txt'])
+    expect(files.find((f) => f.name.endsWith('README.txt'))!.text).toContain(`ATS score: ${fixed.before} -> ${fixed.after} / 100`)
+    expect(files.find((f) => f.name.endsWith('.tex'))!.text).toContain('email newsletters, event planning and budget tracking')
   })
 
   it('without a rewrite the pack uses the original resume and its gaps', async () => {
     const b = makeBackendFetch({ resumes: [{ text: WEAK_RESUME_TEXT, resume: weakResume }], jd: marketingJd })
     const state = await analyze(WEAK_RESUME_TEXT, 'JD', settings, { fetch: b.fetch, now: NOW })
     const pack = rolePack(state, null, null, { now: NOW })
-    const json = JSON.parse(readZip(pack.bytes).find((f) => f.name.endsWith('pack.json'))!.text)
-    expect(json.score.before).toBe(json.score.after)
-    expect(json.gaps.length).toBeGreaterThan(0)
-    expect(json.outreach).toBeNull()
+    const readme = readZip(pack.bytes).find((f) => f.name.endsWith('README.txt'))!.text
+    expect(readme).toContain(`ATS score: ${state.report.total} -> ${state.report.total} / 100`)
+    expect(readme.split('HONEST GAPS')[1]).not.toContain('None found.')
+    expect(readme).toContain('Outreach drafts are not included')
   })
 })

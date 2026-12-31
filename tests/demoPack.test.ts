@@ -35,7 +35,7 @@ describe.skipIf(!API)('demo role pack (live backend)', () => {
     expect(fixed.error).toBeUndefined()
     expect(drafts.linkedinNote.length).toBeLessThanOrEqual(300)
     const files = readZip(pack.bytes)
-    expect(files.length).toBe(11)
+    expect(files.map((f) => f.name.split('/')[1].replace(/_.*\./, '_*.'))).toEqual(['CV_*.pdf', 'CV_*.tex', 'Outreach_*.docx', 'Outreach_*.pdf', 'README.txt'])
     expect(files.every((f) => f.crcOk)).toBe(true)
 
     const out = env.DEMO_PACK_OUT || 'demo/role-pack-sample.zip'

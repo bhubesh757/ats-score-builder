@@ -10,7 +10,7 @@ import {
   apiHistoryUpdate, apiProviders, savedKeys as keysOf, type HistoryItem, type KeyState, type ProviderCatalog,
 } from './api/client'
 import { Preferences, type PrefsValue } from './components/Preferences'
-import { tailoredFiles } from './export/rolePack'
+import { outreachFileName, outreachFiles, tailoredFiles } from './export/rolePack'
 import { tailoredFileName } from './export/resumeDoc'
 import { fix as runFix, analyze, outreach as runOutreach, rolePack, type AnalysisState } from './pipeline'
 import type { Outreach } from './ai/schemas'
@@ -36,10 +36,11 @@ function errorMessage(e: unknown): string {
 
 function escapeRe(s: string) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }
 
-type DownloadFormat = 'docx' | 'pdf' | 'txt' | 'md'
+type DownloadFormat = 'docx' | 'pdf' | 'tex' | 'txt' | 'md'
 const FORMATS: { id: DownloadFormat; label: string; mime: string }[] = [
   { id: 'docx', label: 'DOCX', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
   { id: 'pdf', label: 'PDF', mime: 'application/pdf' },
+  { id: 'tex', label: 'LaTeX (.tex)', mime: 'application/x-tex;charset=utf-8' },
   { id: 'txt', label: 'TXT', mime: 'text/plain;charset=utf-8' },
   { id: 'md', label: 'Markdown', mime: 'text/markdown;charset=utf-8' },
 ]
@@ -77,6 +78,7 @@ function App() {
   const [savedKeys, setSavedKeys] = useState<Record<string, KeyState>>({})
   const [editedText, setEditedText] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
+  const [dragging, setDragging] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([])
   const [historyId, setHistoryId] = useState<string | null>(null)
@@ -151,6 +153,14 @@ function App() {
 
   // a new rewrite (or a run reopened from history) starts without edits
   useEffect(() => { setEditedText(null); setEditing(false) }, [fixResult])
+
+  // a file dropped anywhere else on the page must not replace the app with the file
+  useEffect(() => {
+    const stop = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() }
+    window.addEventListener('dragover', stop)
+    window.addEventListener('drop', stop)
+    return () => { window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop) }
+  }, [])
 
   /** Saves (or updates) this run in the workspace history on the server. Never blocks the UI. */
   async function persistRun(a: AnalysisState, f: FixResult | null, d: Outreach | null, id: string | null, fresh = false): Promise<string | null> {
@@ -268,6 +278,31 @@ function App() {
     }
   }
 
+  /** One dropped PDF/DOCX/TXT goes through the same path (and errors) as the file picker. */
+  function handleDrop(event: React.DragEvent) {
+    event.preventDefault()
+    event.stopPropagation()
+    setDragging(false)
+    if (busy !== '') { notify('Wait for the current step to finish, then drop your resume again.', true); return }
+    const files = [...event.dataTransfer.files]
+    if (files.length !== 1) { notify(files.length ? 'Drop one file at a time.' : 'That was not a file. Drop a PDF, DOCX or TXT file.', true); return }
+    if (!/\.(pdf|docx|txt)$/i.test(files[0].name)) { notify('Please upload a PDF, DOCX or TXT file.', true); return }
+    void handleUpload(files[0])
+  }
+
+  function downloadOutreach(format: 'docx' | 'pdf') {
+    if (!drafts || !analysis) return
+    const name = company.trim() || analysis.jd.company || analysis.jd.title || 'Role'
+    try {
+      const files = outreachFiles(drafts, name)
+      const fileName = outreachFileName(name, format)
+      saveBlob((format === 'docx' ? files.docx() : files.pdf()) as BlobPart, format === 'docx' ? FORMATS[0].mime : 'application/pdf', fileName)
+      notify(`Saved ${fileName}.`)
+    } catch {
+      notify('Could not build that file. Try the other format.', true)
+    }
+  }
+
   async function handleUpload(file?: File) {
     if (!file) return
     setBusy('parsing')
@@ -311,7 +346,7 @@ function App() {
     try {
       const r = fixResult.resume
       const files = tailoredFiles(r, editedText)
-      const data = format === 'docx' ? files.docx() : format === 'pdf' ? files.pdf() : format === 'md' ? files.md : files.txt
+      const data = format === 'docx' ? files.docx() : format === 'pdf' ? files.pdf() : format === 'tex' ? files.tex : format === 'md' ? files.md : files.txt
       const name = tailoredFileName(r.name || analysis.resume.name, company.trim() || analysis.jd.company || analysis.jd.title || '', format)
       saveBlob(data as BlobPart, fmt.mime, name)
       notify(`Saved ${name}.`)
@@ -416,9 +451,16 @@ function App() {
               <button className="icon-button head-help" aria-label="Resume tips" onClick={() => notify('A clear, text-based resume gives the most useful results.')}><Info size={16} /></button>
             </div>
 
-            <button className="upload-card" onClick={() => fileInput.current?.click()}>
+            <button
+              className={`upload-card${dragging ? ' dragging' : ''}`}
+              onClick={() => fileInput.current?.click()}
+              onDragEnter={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true) } }}
+              onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; if (!dragging) setDragging(true) } }}
+              onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false) }}
+              onDrop={handleDrop}
+            >
               <span className="upload-icon"><FileUp size={19} /></span>
-              <span className="upload-copy"><b>Replace resume</b><small>{busy === 'parsing' ? 'Reading file…' : 'PDF, DOCX or TXT · up to 10 MB'}</small></span>
+              <span className="upload-copy" aria-live="polite"><b>{dragging ? 'Drop your resume here' : 'Replace resume'}</b><small>{busy === 'parsing' ? 'Reading file…' : dragging ? 'One PDF, DOCX or TXT file · up to 10 MB' : 'Click or drop a file · PDF, DOCX or TXT · up to 10 MB'}</small></span>
               <ArrowUpRight className="upload-arrow" size={17} />
             </button>
             <input ref={fileInput} className="hidden" type="file" accept=".pdf,.docx,.txt" onChange={(event) => void handleUpload(event.target.files?.[0])} />
@@ -538,6 +580,13 @@ function App() {
                 <textarea className="jd-input draft-box short" value={drafts.linkedinNote} onChange={(e) => editDraft({ linkedinNote: e.target.value })} />
                 <label className="field-label">LINKEDIN MESSAGE</label>
                 <textarea className="jd-input draft-box" value={drafts.linkedinMessage} onChange={(e) => editDraft({ linkedinMessage: e.target.value })} />
+                <div className="tailored-download" role="group" aria-labelledby="outreach-download-label">
+                  <span id="outreach-download-label"><ArrowDownToLine size={14} /> Download outreach</span>
+                  <div className="format-buttons">
+                    <button type="button" onClick={() => downloadOutreach('docx')} aria-label="Download outreach drafts as DOCX">.docx</button>
+                    <button type="button" onClick={() => downloadOutreach('pdf')} aria-label="Download outreach drafts as PDF">.pdf</button>
+                  </div>
+                </div>
               </div>}
               <button className="score-button" onClick={downloadPack} disabled={busy !== ''}><PackageOpen size={16} /> Download role pack (.zip) <ArrowRight size={16} /></button>
             </div>}

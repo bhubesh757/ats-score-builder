@@ -77,7 +77,8 @@ describe('provider catalog and models', () => {
   })
 
   it('falls back to the built-in list when the call fails or the body is wrong', async () => {
-    for (const routes of [{}, { 'GET /api/providers': () => [200, { nope: 1 }] as [number, unknown] }]) {
+    const cases: Record<string, (c: Call) => [number, unknown]>[] = [{}, { 'GET /api/providers': () => [200, { nope: 1 }] }]
+    for (const routes of cases) {
       const c = await apiProviders({ fetch: server(routes).f, baseUrl: '' })
       expect(c.source).toBe('builtin')
       expect(c.providers).toBe(BUILTIN_PROVIDERS)

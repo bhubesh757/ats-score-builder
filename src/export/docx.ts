@@ -1,8 +1,8 @@
 import { createZip, type ZipEntry } from './zip'
-import type { Block } from './resumeDoc'
+import { splitLeadIn, type Block } from './resumeDoc'
 
 /**
- * Minimal WordprocessingML (.docx) writer: one A4 page setup, real text, real bullet lists, no images or tables,
+ * Minimal WordprocessingML (.docx) writer (used for the outreach drafts and the CV): one A4 page setup, real text, real bullet lists, no images or tables,
  * so ATS parsers read it cleanly. Opens in Word, Google Docs and LibreOffice.
  */
 
@@ -24,20 +24,36 @@ const run = (text: string, rPr = '') => `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : 
 const para = (pPr: string, runs: string) => `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${runs}</w:p>`
 const style = (id: string) => `<w:pStyle w:val="${id}"/>`
 
+const rightTab = `<w:tabs><w:tab w:val="right" w:pos="${TEXT_W}"/></w:tabs>`
+const tabRun = (text: string, rPr = '') => `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<w:tab/>${t(text)}</w:r>`
+const leadIn = (text: string, label?: string) => {
+  const lead = label ? [label, text] as const : splitLeadIn(text)
+  return lead ? run(`${lead[0]}: `, '<w:b/>') + run(lead[1]) : run(text)
+}
+const bare = (url: string) => url.replace(/^[a-z]+:\/\//i, '').replace(/^mailto:/i, '').replace(/\/$/, '')
+
 function blockXml(b: Block): string {
   switch (b.kind) {
+    case 'header': {
+      const L = [para(`${style('Title')}${rightTab}`, run(b.name) + (b.email ? tabRun(b.email, '<w:b w:val="0"/><w:sz w:val="20"/><w:szCs w:val="20"/>') : ''))]
+      if (b.headline || b.phone) L.push(para(`${style('Subtitle')}${rightTab}`, (b.headline ? run(b.headline) : '') + (b.phone ? tabRun(b.phone) : '')))
+      if (b.links.length) L.push(para(style('Contact'), run(b.links.map((l) => bare(l.url)).join(' | '))))
+      return L.join('')
+    }
     case 'title': return para(style('Title'), run(b.text))
     case 'subtitle': return para(style('Subtitle'), run(b.text))
     case 'contact': return para(style('Contact'), run(b.text))
     case 'heading': return para(style('Heading1'), run(b.text))
     case 'entry':
-      return para(`${style('Entry')}<w:tabs><w:tab w:val="right" w:pos="${TEXT_W}"/></w:tabs>`,
-        run(b.left, '<w:b/>') + (b.right ? `<w:r><w:tab/>${t(b.right)}</w:r>` : ''))
+      return para(`${style('Entry')}${rightTab}`, run(b.left, '<w:b/>') + (b.rest ? run(`, ${b.rest}`) : '') + (b.right ? tabRun(b.right, '<w:i/>') : ''))
+    case 'project':
+      return para(`${style('Entry')}${rightTab}`, run(b.name, '<w:b/>') + (b.stack ? run(' | ', '<w:color w:val="808080"/>') + run(b.stack, '<w:i/><w:sz w:val="17"/><w:szCs w:val="17"/>') : '') + (b.url ? tabRun(bare(b.url), '<w:sz w:val="18"/><w:szCs w:val="18"/>') : ''))
     case 'meta': return para(style('Meta'), run(b.text))
-    case 'para': return para('', (b.label ? run(`${b.label}: `, '<w:b/>') : '') + run(b.text))
+    case 'para': return para('', leadIn(b.text, b.label))
+    case 'skill': return para(style('Skill'), (b.label ? run(`${b.label}: `, '<w:b/>') : '') + run(b.text))
+    case 'certs': return para('', b.items.map((c, i) => (i === 0 ? run(c, '<w:b/>') : run(`; ${c}`))).join(''))
     case 'bullet':
-      return para(`${style('ListBullet')}<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>`,
-        (b.label ? run(`${b.label}: `, '<w:b/>') : '') + run(b.text))
+      return para(`${style('ListBullet')}<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>`, leadIn(b.text, b.label))
   }
 }
 
@@ -56,8 +72,9 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   + pStyle('Title', 'Title', '<w:spacing w:after="40"/>', '<w:b/><w:color w:val="1F2A22"/><w:sz w:val="36"/><w:szCs w:val="36"/>')
   + pStyle('Subtitle', 'Subtitle', '<w:spacing w:after="40"/>', '<w:color w:val="44514A"/><w:sz w:val="23"/><w:szCs w:val="23"/>')
   + pStyle('Contact', 'Contact', '<w:spacing w:after="120"/>', '<w:color w:val="44514A"/><w:sz w:val="19"/><w:szCs w:val="19"/>')
-  + pStyle('Heading1', 'heading 1', '<w:keepNext/><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="1" w:color="8A968C"/></w:pBdr><w:spacing w:before="200" w:after="80"/><w:outlineLvl w:val="0"/>', '<w:b/><w:caps/><w:color w:val="2F5A43"/><w:sz w:val="22"/><w:szCs w:val="22"/>')
+  + pStyle('Heading1', 'heading 1', '<w:keepNext/><w:shd w:val="clear" w:color="auto" w:fill="EBEBEB"/><w:spacing w:before="120" w:after="60"/><w:outlineLvl w:val="0"/>', '<w:b/><w:caps/><w:color w:val="1A1A1A"/><w:sz w:val="17"/><w:szCs w:val="17"/>')
   + pStyle('Entry', 'Entry', '<w:keepNext/><w:spacing w:before="100" w:after="20"/>', '')
+  + pStyle('Skill', 'Skill', '<w:spacing w:after="20"/>', '<w:sz w:val="19"/><w:szCs w:val="19"/>')
   + pStyle('Meta', 'Meta', '<w:spacing w:after="20"/>', '<w:color w:val="5A665D"/><w:sz w:val="19"/><w:szCs w:val="19"/>')
   + pStyle('ListBullet', 'List Bullet', '<w:spacing w:after="30"/><w:ind w:left="360" w:hanging="240"/>', '')
   + '</w:styles>'
