@@ -41,7 +41,7 @@ Legend: [x] done, [ ] open.
 - [x] Single-container Docker image (API + frontend) and `deploy/nova/docker-compose.yml`
 - [x] PostgreSQL storage: workspace settings (key encrypted), role pack history (History panel), usage log
 - [x] Pages frontend -> nova API over Tailscale Serve (`ATS_API_URL` repo variable); Private Network Access header
-- [ ] Log nova in to Tailscale and run `tailscale serve` (needs the owner's sudo)
+- [x] nova on Tailscale, `tailscale serve` -> https://nova.tail3f778a.ts.net, `ATS_API_URL` set
 - [ ] Schema migrations (tables are created with IF NOT EXISTS today; add Alembic before the first schema change)
 
 ## Later (not done)

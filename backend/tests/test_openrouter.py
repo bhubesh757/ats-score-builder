@@ -130,6 +130,6 @@ def test_private_network_preflight_is_allowed_for_allowed_origins_only():
     pre = {"Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type",
            "Access-Control-Request-Private-Network": "true"}
     ok = c.options("/api/analyze", headers={"Origin": "https://bhubesh757.github.io", **pre})
-    assert ok.headers.get("access-control-allow-private-network") == "true"
+    assert ok.status_code == 200 and ok.headers.get("access-control-allow-private-network") == "true"
     bad = c.options("/api/analyze", headers={"Origin": "https://evil.example", **pre})
-    assert "access-control-allow-private-network" not in bad.headers
+    assert bad.status_code == 400 and "access-control-allow-origin" not in bad.headers
