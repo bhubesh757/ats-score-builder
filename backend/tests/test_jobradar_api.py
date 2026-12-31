@@ -186,7 +186,7 @@ def test_run_now_starts_in_background():
 def test_settings_roundtrip_and_validation():
     c, _ = seeded()
     s = c.get("/api/jobradar/settings").json()
-    assert s["filters"]["companiesBlock"] == ["Accenture"] and s["sources"]["samples"]["enabled"] is True
+    assert s["filters"]["companiesBlock"] == ["Accenture"] and s["sources"]["samples"]["enabled"] is False  # made-up jobs are off by default
     s["filters"]["companiesBlock"] = ["Accenture", "Northwind Labs"]
     s["schedule"]["hours"] = [9, 21]
     out = c.put("/api/jobradar/settings", json=s).json()

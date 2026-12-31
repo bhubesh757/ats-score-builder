@@ -135,9 +135,13 @@ async def test_a_failing_filter_holds_jobs_at_review(monkeypatch):
 
 async def test_a_second_flow_does_not_rescore_the_first_ones_jobs():
     store = Store()
+    st = store.get_settings()  # sample jobs are off by default; this test needs some jobs to exist
+    store.save_settings(st.model_copy(update={"sources": st.sources.model_copy(
+        update={"samples": st.sources.samples.model_copy(update={"enabled": True})})}))
     r = runner(store)
     await r.run_once()
     before = {j["id"]: (j["score"], j["decision"]) for j in store.all_jobs()}
+    assert before
     add_flow(store)  # no filters: everything would be "review" with score 0
     await r.run_once(flow_id="f")
     assert {j["id"]: (j["score"], j["decision"]) for j in store.all_jobs()} == before

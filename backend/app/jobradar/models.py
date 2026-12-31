@@ -143,7 +143,7 @@ class GmailSettings(_M):
 
 
 class SamplesSettings(_M):
-    enabled: bool = True
+    enabled: bool = False  # made-up jobs: only for demos and tests; real installs use real sources
 
 
 class Sources(_M):
