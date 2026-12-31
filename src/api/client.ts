@@ -13,6 +13,11 @@ export const DEFAULT_MODEL = 'google/gemini-3.8-flash'
 /** '' in dev (Vite proxies /api to the Python backend); the API origin when deployed. */
 export const API_BASE: string = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')
 
+let apiBase = API_BASE
+/** Overrides the API origin at runtime (the Chrome extension lets the user pick its server). '' restores API_BASE. */
+export function setApiBase(url: string) { apiBase = url.trim().replace(/\/+$/, '') || API_BASE }
+export const getApiBase = (): string => apiBase
+
 export type ApiErrorKind =
   | 'no_key' | 'auth' | 'quota' | 'server' | 'network' | 'not_found'
   | 'schema_unsupported' | 'invalid_response' | 'bad_request' | 'storage_disabled'
@@ -43,7 +48,7 @@ async function request<T>(method: string, path: string, body: unknown, schema: z
   const f = opts.fetch ?? fetch
   let res: Response
   try {
-    res = await f(`${opts.baseUrl ?? API_BASE}${path}`, {
+    res = await f(`${opts.baseUrl ?? apiBase}${path}`, {
       method,
       headers: {
         'Content-Type': 'application/json',

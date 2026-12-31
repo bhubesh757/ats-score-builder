@@ -8,3 +8,5 @@ backend/.venv/
 __pycache__/
 .pytest_cache/
 demo.html
+extension-dist/
+extension-dist.zip

@@ -9,3 +9,5 @@ backend/.env
 **/.pytest_cache
 demo
 tests
+extension
+extension-dist

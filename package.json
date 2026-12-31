@@ -9,8 +9,10 @@
     "demo": "vite build --config vite.demo.config.ts && node scripts/create-demo.mjs .demo-dist",
     "preview": "vite preview --host 0.0.0.0",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
-    "demo:pack": "vitest run tests/demoPack.test.ts"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p extension",
+    "demo:pack": "vitest run tests/demoPack.test.ts",
+    "build:extension": "vite build --config vite.extension.config.ts",
+    "zip:extension": "node scripts/zip-extension.mjs extension-dist extension-dist.zip"
   },
   "dependencies": {
     "lucide-react": "^0.555.0",

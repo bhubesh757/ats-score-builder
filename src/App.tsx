@@ -17,6 +17,7 @@ import type { Outreach } from './ai/schemas'
 import { estimateChances } from './estimate/oa'
 import type { FixResult } from './fix/fixer'
 import { diffLines, resumeToText } from './lib/resumeText'
+import { MIME, saveBlob } from './lib/download'
 import { loadLocalKeys, loadSettings, loadTheme, migrateModel, saveTheme, type Theme } from './lib/storage'
 import { modelForProvider } from './lib/providers'
 import { ParseError, parseHealth, parseResumeFile } from './parse'
@@ -38,23 +39,13 @@ function escapeRe(s: string) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }
 
 type DownloadFormat = 'docx' | 'pdf' | 'tex' | 'txt' | 'md'
 const FORMATS: { id: DownloadFormat; label: string; mime: string }[] = [
-  { id: 'docx', label: 'DOCX', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
-  { id: 'pdf', label: 'PDF', mime: 'application/pdf' },
-  { id: 'tex', label: 'LaTeX (.tex)', mime: 'application/x-tex;charset=utf-8' },
-  { id: 'txt', label: 'TXT', mime: 'text/plain;charset=utf-8' },
-  { id: 'md', label: 'Markdown', mime: 'text/markdown;charset=utf-8' },
+  { id: 'docx', label: 'DOCX', mime: MIME.docx },
+  { id: 'pdf', label: 'PDF', mime: MIME.pdf },
+  { id: 'tex', label: 'LaTeX (.tex)', mime: MIME.tex },
+  { id: 'txt', label: 'TXT', mime: MIME.txt },
+  { id: 'md', label: 'Markdown', mime: MIME.md },
 ]
 
-function saveBlob(data: BlobPart, mime: string, fileName: string) {
-  const url = URL.createObjectURL(new Blob([data], { type: mime }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = fileName
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
 
 function App() {
   const [resumeText, setResumeText] = useState(startingResume)
