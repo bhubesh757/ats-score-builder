@@ -342,6 +342,10 @@ class MockLLM:
             from .jobradar.plugins.custom.ai import mock_answer
 
             result = mock_answer(i)
+        elif task == "jobradar_people":
+            from .jobradar.people import fallback
+
+            result = fallback("Engineer", i.get("company", ""))
         else:
             raise ValueError(f"mock provider: unknown task {task!r}")
         return model_cls.model_validate(result.model_dump())

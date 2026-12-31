@@ -60,6 +60,9 @@ function App() {
   const [checkedGaps, setCheckedGaps] = useState<string[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [view, setView] = useState<'ats' | 'radar'>('ats')
+  // Job Radar stays mounted once opened, so its tab, filters and unsaved edits survive a visit to Resume match.
+  const [radarOpened, setRadarOpened] = useState(false)
+  useEffect(() => { if (view === 'radar') setRadarOpened(true) }, [view])
   const [menuOpen, setMenuOpen] = useState(false)
   const [initial] = useState(loadSettings)
   const [target, setTarget] = useState(initial.target)
@@ -229,6 +232,18 @@ function App() {
     resetResults()
     setView('ats')
     notify('JD loaded from Job Radar. Score it against your resume.')
+  }
+
+  /** Shows a Job Radar fit check as the full report; nothing is run again. */
+  function openAnalysisFromRadar(job: TailorJob, state: AnalysisState) {
+    setJdText(state.jdText)
+    setCompany(job.company)
+    setJobUrl(job.url)
+    resetResults()
+    setAnalysis(state)
+    setHistoryId(null)
+    setView('ats')
+    notify(`Full report for ${job.title}.`)
   }
 
   function resetResults() {
@@ -402,32 +417,43 @@ function App() {
     <div className="format-buttons">{FORMATS.map((f) => <button key={f.id} type="button" onClick={() => downloadResume(f.id)} aria-label={`Download tailored resume as ${f.label}`}>{f.label}</button>)}</div>
   </div>
 
+  const topbar = (
+    <header className="topbar">
+      <a className="wordmark" href="#top"><span className="brand-leaf small">k</span> kindred</a>
+      <div className="topbar-right">
+        <span className="workspace-label"><span className="online-dot" /> Personal workspace</span>
+        <button className="theme-toggle" type="button" onClick={toggleTheme} aria-pressed={theme === 'dark'} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}>
+          {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}<span>{theme === 'light' ? 'Dark mode' : 'Light mode'}</span>
+        </button>
+        <button className="avatar" aria-label="Open settings" onClick={() => setSettingsOpen(true)}>M</button>
+      </div>
+    </header>
+  )
+
   return (
     <div className="app-shell" data-theme={theme}>
       <aside className="rail">
         <div className="brand-mark"><span className="brand-leaf">k</span></div>
         <div className="rail-tools">
-          <button className={`rail-button${view === 'ats' ? ' active' : ''}`} aria-label="Resume match" onClick={() => setView('ats')}><Gauge size={19} /></button>
+          <button className={`rail-button${view === 'ats' ? ' active' : ''}`} aria-label="Resume match" title="Resume match" onClick={() => setView('ats')}><Gauge size={19} /></button>
           <button className={`rail-button${view === 'radar' ? ' active' : ''}`} aria-label="Job Radar" title="Job Radar" onClick={() => setView('radar')}><Radar size={19} /></button>
-          <button className="rail-button" aria-label="Resume files" onClick={() => notify('Your resume library is coming soon.')}><FileText size={19} /></button>
-          <button className="rail-button" aria-label="Help" onClick={() => notify('This score is an estimate, not a hiring guarantee.')}><CircleHelp size={19} /></button>
+          <button className="rail-button" aria-label="Resume files" title="Resume files" onClick={() => notify('Your resume library is coming soon.')}><FileText size={19} /></button>
+          <button className="rail-button" aria-label="Help" title="Help" onClick={() => notify('This score is an estimate, not a hiring guarantee.')}><CircleHelp size={19} /></button>
         </div>
         <button className="rail-button" aria-label="History" title="History" onClick={openHistoryList}><History size={19} /></button>
-        <button className="rail-button rail-bottom" aria-label="Settings" onClick={() => setSettingsOpen(true)}><Settings2 size={19} /></button>
+        <button className="rail-button rail-bottom" aria-label="Settings" title="Settings" onClick={() => setSettingsOpen(true)}><Settings2 size={19} /></button>
       </aside>
 
-      {view === 'radar' ? <main className="workspace"><JobRadar onTailor={tailorFromRadar} notify={notify} /></main> : (
+      {radarOpened && <main className="workspace" hidden={view !== 'radar'}>
+        {topbar}
+        <JobRadar onTailor={tailorFromRadar} notify={notify} onOpenAnalysis={openAnalysisFromRadar}
+          resume={{ text: resumeText, name: resumeName, isSample: resumeText === startingResume, target,
+            llm: { provider: provider ?? undefined, model, apiKey: currentSettings().apiKey } }}
+          onUpload={() => setView('ats')} onOpenPreferences={() => setSettingsOpen(true)} />
+      </main>}
+      {view === 'ats' && (
       <main className="workspace">
-        <header className="topbar">
-          <a className="wordmark" href="#top"><span className="brand-leaf small">k</span> kindred</a>
-          <div className="topbar-right">
-            <span className="workspace-label"><span className="online-dot" /> Personal workspace</span>
-            <button className="theme-toggle" type="button" onClick={toggleTheme} aria-pressed={theme === 'dark'} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}>
-              {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}<span>{theme === 'light' ? 'Dark mode' : 'Light mode'}</span>
-            </button>
-            <button className="avatar" aria-label="Open settings" onClick={() => setSettingsOpen(true)}>M</button>
-          </div>
-        </header>
+        {topbar}
 
         <section className="intro" id="top">
           <div>

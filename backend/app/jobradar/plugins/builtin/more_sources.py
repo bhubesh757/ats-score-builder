@@ -362,4 +362,104 @@ class Jooble(Source):
         return tidy(out)
 
 
-PUBLIC = [Workable(), SmartRecruiters(), Recruitee(), Remotive(), Arbeitnow(), RemoteOk(), Himalayas(), TheMuse(), Jooble()]
+# Google for Jobs listings via JSearch. Its results come from LinkedIn, Naukri, Indeed, Glassdoor, Foundit and
+# company sites, so this is how those portals reach the radar without scraping them.
+JSEARCH_HOST = "jsearch.p.rapidapi.com"
+JSEARCH_DATES = ["all", "today", "3days", "week", "month"]
+JSEARCH_EXPERIENCE = ["any", "no_experience", "under_3_years_experience", "more_than_3_years_experience"]
+PUBLISHER_SLUG = re.compile(r"[^a-z0-9]+")
+PORTAL_ORDER = {p: i for i, p in enumerate(["linkedin", "naukri", "indeed", "foundit", "glassdoor", "instahyre"])}
+
+
+def publisher_source(name: Any) -> str:
+    """'LinkedIn' -> 'linkedin', 'Naukri.com' -> 'naukri', 'Indeed' -> 'indeed'. Unknown -> 'jsearch'."""
+    slug = PUBLISHER_SLUG.sub("", str(name or "").lower().removesuffix(".com").removesuffix(".in"))
+    return slug[:30] or "jsearch"
+
+
+def jsearch_location(j: dict) -> str:
+    place = j.get("job_location") or ", ".join(
+        str(x) for x in (j.get("job_city"), j.get("job_state"), j.get("job_country")) if x)
+    return with_remote(str(place or ""), j.get("job_is_remote"))
+
+
+def jsearch_description(j: dict) -> str:
+    text = str(j.get("job_description") or "")
+    months = (j.get("job_required_experience") or {}).get("required_experience_in_months")
+    if isinstance(months, (int, float)) and months > 0 and "experience" not in text.lower()[:4000]:
+        text = f"Minimum {round(months / 12, 1):g} years experience.\n\n{text}"
+    return text
+
+
+def parse_jsearch(data: Any, publishers: list[str] | None = None, max_links: int = 4) -> list[RawJob]:
+    """One RawJob per apply link: the dedupe step merges them, so a job keeps every portal it is on."""
+    allow = {publisher_source(p) for p in publishers or [] if p.strip()}
+    out = []
+    for j in rows(data, "data", "jsearch"):
+        options = [o for o in j.get("apply_options") or [] if isinstance(o, dict) and o.get("apply_link")]
+        if not options and j.get("job_apply_link"):
+            options = [{"publisher": j.get("job_publisher"), "apply_link": j.get("job_apply_link")}]
+        if allow:
+            options = [o for o in options if publisher_source(o.get("publisher")) in allow]
+        common = dict(title=j.get("job_title") or "", company=j.get("employer_name") or "",
+                      location=jsearch_location(j), description=jsearch_description(j),
+                      posted_at=parse_time(j.get("job_posted_at_datetime_utc")),
+                      salary=salary_text(j.get("job_min_salary"), j.get("job_max_salary"),
+                                         j.get("job_salary_currency") or "", j.get("job_salary_period") or ""))
+        # The portals people ask for first, so a long list of small boards cannot push them out.
+        options.sort(key=lambda o: PORTAL_ORDER.get(publisher_source(o.get("publisher")), len(PORTAL_ORDER)))
+        for i, o in enumerate(options[:max_links]):
+            out.append(RawJob(source=publisher_source(o.get("publisher")), url=str(o["apply_link"]),
+                              external_id=f"{j.get('job_id') or ''}#{i}", **common))
+    return out
+
+
+class JSearch(Source):
+    def __init__(self):
+        super().__init__(
+            "jsearch", "LinkedIn, Naukri, Indeed (Google Jobs)",
+            "Searches Google for Jobs, which lists posts from LinkedIn, Naukri, Indeed, Glassdoor, Foundit and "
+            "company sites, with their apply links. Needs a free JSearch key from RapidAPI.",
+            schema(roles=strings("Roles", ["Python Developer"], max_items=8, required_=True,
+                                 description="One search per role, e.g. Backend Engineer"),
+                   location=text("Location", "India", maxLength=100),
+                   country=text("Country code", "in", maxLength=2),
+                   datePosted={"type": "string", "title": "Posted within", "enum": JSEARCH_DATES, "default": "week"},
+                   experience={"type": "string", "title": "Experience", "enum": JSEARCH_EXPERIENCE,
+                               "default": "any"},
+                   remoteOnly=boolean("Remote only"),
+                   publishers=strings("Only these portals", [], max_items=20,
+                                      description="e.g. LinkedIn, Naukri, Indeed. Empty keeps all"),
+                   pages=integer("Pages of 10 per role", 1, 1, 5)),
+            [JSEARCH_HOST], attribution="Jobs from Google for Jobs via JSearch",
+            secrets=[SecretSpec(name="apiKey", label="RapidAPI key")], env={"apiKey": "JSEARCH_API_KEY"})
+
+    def check(self, config: dict) -> tuple[str, str] | None:
+        if not any(r.strip() for r in config.get("roles", [])):
+            return "roles", "add at least one role"
+        return None
+
+    async def fetch(self, config: dict, ctx: PluginContext, since: datetime) -> list[RawJob]:
+        key = ctx.secrets.get("apiKey")
+        if not key:
+            raise PluginError("auth", "JSearch needs a RapidAPI key")
+        out = []
+        for role in [r.strip() for r in config["roles"] if r.strip()]:
+            query = f"{role} in {config['location']}" if config["location"].strip() else role
+            params = {"query": query, "page": 1, "num_pages": config["pages"], "date_posted": config["datePosted"]}
+            if config["country"].strip():
+                params["country"] = config["country"].strip().lower()
+            if config["experience"] != "any":
+                params["job_requirements"] = config["experience"]
+            if config["remoteOnly"]:
+                params["work_from_home"] = "true"
+            # 12 hours of reuse keeps a 4-runs-a-day schedule inside the free tier.
+            data = await ctx.source.get_json(
+                f"https://{JSEARCH_HOST}/search", params=params, ttl=12 * HOUR,
+                headers={"X-RapidAPI-Key": key, "X-RapidAPI-Host": JSEARCH_HOST},
+                secret_headers=["X-RapidAPI-Key"])
+            out += parse_jsearch(data, config["publishers"])
+        return tidy(out)
+
+
+PUBLIC = [Workable(), SmartRecruiters(), Recruitee(), Remotive(), Arbeitnow(), RemoteOk(), Himalayas(), TheMuse(), Jooble(), JSearch()]

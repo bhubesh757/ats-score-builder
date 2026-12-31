@@ -178,6 +178,7 @@ sent in the same request.
 | Variable | Use |
 |---|---|
 | `SETTINGS_SECRET` | needed to save any plugin secret |
+| `JSEARCH_API_KEY` | fallback key for the LinkedIn, Naukri, Indeed (Google Jobs) source (RapidAPI JSearch) |
 | `JOOBLE_API_KEY` | fallback for the Jooble source (`ADZUNA_*` and `GMAIL_ACCESS_TOKEN` also still work) |
 | `JOBRADAR_ALLOW_HTTP` | allow plain http outbound (default off) |
 | `JOBRADAR_ALLOW_PRIVATE_NETWORKS` | allow private, loopback and link-local addresses (default off) |

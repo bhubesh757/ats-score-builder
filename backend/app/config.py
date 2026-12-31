@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 DEFAULT_MODELS = ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash"]
 
@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     ADZUNA_APP_KEY: str = ""
     GMAIL_ACCESS_TOKEN: str = ""  # OAuth access token with the gmail.readonly scope only
     JOOBLE_API_KEY: str = ""
+    JSEARCH_API_KEY: str = ""
     # Outbound requests made for plugins and pasted links are https to public addresses only unless these are set.
     JOBRADAR_ALLOW_HTTP: bool = False
     JOBRADAR_ALLOW_PRIVATE_NETWORKS: bool = False

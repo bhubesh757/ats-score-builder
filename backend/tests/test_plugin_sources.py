@@ -217,3 +217,69 @@ async def test_paste_links_warns_per_link_and_blocks_private_hosts():
         {"url": "https://careers.acme.com/go"}]}, warnings=warnings)
     assert [j.title for j in jobs] == ["SRE - Acme"] and len(warnings) == 2
     assert "127.0.0.1" not in seen and "www.naukri.com" not in seen
+
+
+JSEARCH = {"status": "OK", "data": [{
+    "job_id": "abc", "job_title": "Python Developer", "employer_name": "Acme", "job_publisher": "LinkedIn",
+    "job_apply_link": "https://www.linkedin.com/jobs/view/1", "job_city": "Bengaluru", "job_state": "Karnataka",
+    "job_country": "IN", "job_is_remote": False, "job_posted_at_datetime_utc": "2026-12-30T00:00:00.000Z",
+    "job_description": "Build APIs in Python.", "job_min_salary": 1200000, "job_max_salary": 1800000,
+    "job_salary_currency": "INR", "job_salary_period": "YEAR",
+    "job_required_experience": {"required_experience_in_months": 36},
+    "apply_options": [{"publisher": "LinkedIn", "apply_link": "https://www.linkedin.com/jobs/view/1", "is_direct": False},
+                      {"publisher": "Naukri.com", "apply_link": "https://www.naukri.com/job-listings-1", "is_direct": False},
+                      {"publisher": "Indeed", "apply_link": "https://in.indeed.com/viewjob?jk=1", "is_direct": False}]},
+    {"job_id": "def", "job_title": "Backend Engineer", "employer_name": "Beta", "job_publisher": "Glassdoor",
+     "job_apply_link": "https://www.glassdoor.co.in/job/2", "job_is_remote": True, "job_country": "IN",
+     "apply_options": []}]}
+
+
+async def test_jsearch_keeps_every_portal_as_an_apply_link_and_sends_filters():
+    seen = []
+    jobs = await fetch("jsearch", serve(JSEARCH, seen),
+                       {"roles": ["Python Developer"], "experience": "under_3_years_experience", "remoteOnly": True},
+                       secrets={"apiKey": "k3y"})
+    assert [(j.source, j.url) for j in jobs[:3]] == [
+        ("linkedin", "https://www.linkedin.com/jobs/view/1"), ("naukri", "https://www.naukri.com/job-listings-1"),
+        ("indeed", "https://in.indeed.com/viewjob?jk=1")]
+    first = jobs[0]
+    assert first.company == "Acme" and first.location == "Bengaluru, Karnataka, IN"
+    assert first.salary == "INR 1,200,000-1,800,000 / YEAR" and first.posted_at.year == 2026
+    assert first.description.startswith("Minimum 3 years experience.")
+    assert jobs[3].source == "glassdoor" and "Remote" in jobs[3].location
+    req = seen[0]
+    q = parse_qs(req.url.query.decode())
+    assert q["query"] == ["Python Developer in India"] and q["country"] == ["in"] and q["date_posted"] == ["week"]
+    assert q["job_requirements"] == ["under_3_years_experience"] and q["work_from_home"] == ["true"]
+    assert req.headers["X-RapidAPI-Key"] == "k3y" and req.url.host == "jsearch.p.rapidapi.com"
+
+
+async def test_jsearch_can_keep_only_chosen_portals_and_needs_a_key():
+    jobs = await fetch("jsearch", serve(JSEARCH), {"roles": ["sre"], "publishers": ["Naukri", "LinkedIn"]},
+                       secrets={"apiKey": "k"})
+    assert sorted(j.source for j in jobs) == ["linkedin", "naukri"]
+    with pytest.raises(PluginError):
+        await fetch("jsearch", serve(JSEARCH), {"roles": ["sre"]})
+    with pytest.raises(PluginError):
+        SOURCES["jsearch"].configure({"roles": []})
+
+
+def test_jsearch_rejects_an_odd_response():
+    with pytest.raises(SourceError):
+        more.parse_jsearch({"status": "ERROR", "message": "quota"})
+
+
+@pytest.mark.parametrize(("months", "years"), [(3, 0.2), (7, 0.6), (15, 1.2), (21, 1.8), (36, 3.0)])
+def test_jsearch_required_months_become_the_right_minimum_years(months, years):
+    from app.jobradar.pipeline.normalise import min_experience
+    job = {**JSEARCH["data"][0], "job_description": "Build APIs.",
+           "job_required_experience": {"required_experience_in_months": months}}
+    raw = more.parse_jsearch({"data": [job]})[0]
+    assert min_experience(raw.description) == years
+
+
+def test_jsearch_keeps_the_main_portals_when_there_are_many_apply_options():
+    opts = [{"publisher": p, "apply_link": f"https://{p.lower().replace(' ', '')}.example/1"}
+            for p in ["A Board", "B Board", "C Board", "D Board", "LinkedIn", "Naukri.com", "Indeed"]]
+    raws = more.parse_jsearch({"data": [{**JSEARCH["data"][0], "apply_options": opts}]})
+    assert [r.source for r in raws][:3] == ["linkedin", "naukri", "indeed"] and len(raws) == 4

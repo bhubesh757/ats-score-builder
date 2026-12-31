@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,6 +17,16 @@ from .store import KeyBox, PostgresStore
 # AI endpoints whose calls go to the usage log (metadata only: no text, no keys).
 USAGE_PATHS = {"/api/llm/test", "/api/resume/structure", "/api/jd/analyze", "/api/requirements/fit",
                "/api/analyze", "/api/fix/rewrite", "/api/outreach"}
+
+FIT_PATH = re.compile(r"^/api/jobradar/jobs/[^/]+/fit$")
+
+
+def usage_endpoint(path: str) -> str | None:
+    """The endpoint name to log usage under, or None for routes that make no AI calls."""
+    if path in USAGE_PATHS:
+        return path
+    return "/api/jobradar/jobs/{id}/fit" if FIT_PATH.match(path) else None
+
 
 log = logging.getLogger("ats")
 
@@ -82,7 +93,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def usage_log(request: Request, call_next):
-        if request.url.path not in USAGE_PATHS or request.method != "POST":
+        endpoint = usage_endpoint(request.url.path)
+        if endpoint is None or request.method != "POST":
             return await call_next(request)
         started = time.monotonic()
         response = await call_next(request)
@@ -94,7 +106,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 except ApiError:
                     ws = None
                 await st.log_usage(
-                    ws=ws, endpoint=request.url.path, provider=getattr(request.state, "llm_provider", None),
+                    ws=ws, endpoint=endpoint, provider=getattr(request.state, "llm_provider", None),
                     model=getattr(request.state, "llm_model", None), status=response.status_code,
                     latency_ms=int((time.monotonic() - started) * 1000),
                     error_kind=getattr(request.state, "error_kind", None))

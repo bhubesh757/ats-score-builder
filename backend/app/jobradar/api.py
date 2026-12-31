@@ -349,6 +349,47 @@ async def profile_from_resume(body: ProfileReq, request: Request, st: JobRadarSt
     return await run_profile(llm, body.resumeText, structure_resume)
 
 
+@router.post("/jobs/{job_id}/people", dependencies=[Depends(rate_limit)])
+async def job_people(job_id: str, st: JobRadarState = S):
+    """People agent: titles to look for at the company, as LinkedIn search links, and a connection note."""
+    from .people import suggest_people
+
+    job = _job_or_404(st.store, job_id)
+    try:
+        llm, _ = await st.runner.llm()
+    except Exception:  # no saved key: the plain suggestions still work
+        llm = None
+    return await suggest_people(llm, job)
+
+
+class FitCheckReq(BaseModel):
+    resumeText: str = Field(min_length=1, max_length=50_000)
+    model: str | None = Field(default=None, max_length=120)
+
+
+@router.post("/jobs/{job_id}/fit", dependencies=[Depends(rate_limit)])
+async def job_fit(job_id: str, body: FitCheckReq, request: Request, st: JobRadarState = S):
+    """ATS check of the user's resume against this job's stored JD. Same analysis and the same key choice as
+    POST /api/analyze when the browser names a provider (X-LLM-Provider / X-LLM-Key); otherwise the key saved in
+    Preferences. The resume is used for this request only and is not stored."""
+    from .. import service
+    from ..routes import _client_for
+
+    job = _job_or_404(st.store, job_id)
+    if not (job["jd_text"] or "").strip():
+        raise ApiError("bad_request", "This job has no description to check against.", 422)
+    if request.headers.get("x-llm-provider") or request.headers.get("x-llm-key"):
+        llm = await _client_for(request, body.model)
+    else:
+        llm, _ = await st.runner.llm()
+        if llm is None:
+            raise ApiError("not_configured", "Add an API key in Preferences to check your fit.", 503)
+        request.state.llm_provider = st.runner.llm_provider
+        request.state.llm_model = getattr(llm, "model", None)
+    out = await service.analyze(llm, body.resumeText, job["jd_text"])
+    return {"jobId": job_id, "jdText": job["jd_text"], **out.model_dump()}
+
+
 def error_json(kind: str, message: str, status: int) -> JSONResponse:  # pragma: no cover - helper for Kindred
     return JSONResponse({"error": {"kind": kind, "message": message}}, status_code=status)
 

@@ -81,6 +81,7 @@ def test_themuse():
 @pytest.mark.parametrize("plugin_id,env,config", [
     ("adzuna", ("ADZUNA_APP_ID", "ADZUNA_APP_KEY"), {}),
     ("jooble", ("JOOBLE_API_KEY",), {"keywords": "python developer"}),
+    ("jsearch", ("JSEARCH_API_KEY",), {"roles": ["python developer"]}),
     ("email_alerts", ("GMAIL_ACCESS_TOKEN",), {}),
 ])
 def test_with_credentials(plugin_id, env, config):

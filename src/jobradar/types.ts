@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { AnalyzeResultSchema } from '../ai/schemas'
 
 /* Job Radar types and response schemas, built from docs/job-radar/API.md.
    Every response is validated with zod before the page uses it (same approach as src/ai/schemas.ts). */
@@ -262,6 +263,19 @@ export type MarkSentResult = z.infer<typeof MarkSentResultSchema>
 
 export const ProfileSuggestionSchema = z.object({ skills: z.array(z.string()), years: optNum })
 export type ProfileSuggestion = z.infer<typeof ProfileSuggestionSchema>
+
+export const PeopleSchema = z.object({
+  company: str,
+  fromAi: z.boolean(),
+  targets: z.array(z.object({ title: z.string(), why: str, linkedin: str, google: str })),
+  note: str,
+  companyPeople: str,
+})
+export type People = z.infer<typeof PeopleSchema>
+
+/** POST /jobs/{id}/fit: the same analysis as POST /api/analyze, plus the job's id and description. */
+export const FitCheckSchema = AnalyzeResultSchema.extend({ jobId: z.string(), jdText: z.string() })
+export type FitCheck = z.infer<typeof FitCheckSchema>
 
 /** Query for GET /jobs. Empty values are left out of the query string. */
 export interface JobsQuery {

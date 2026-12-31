@@ -27,7 +27,7 @@ services:
     build:
       context: ../..
       dockerfile: Dockerfile
-    image: ats-score-builder:0.6.0
+    image: ats-score-builder:0.7.0
     restart: unless-stopped
     mem_limit: 768m
     env_file:

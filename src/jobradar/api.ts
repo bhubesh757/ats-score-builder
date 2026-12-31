@@ -1,11 +1,12 @@
 import type { z } from 'zod'
+import { workspaceSecret } from '../lib/workspace'
 import { getApiBase } from '../api/client'
 import {
-  ApplyForgeResultSchema, CheckLinksResultSchema, DigestSchema, JobDetailSchema, JobListSchema,
-  MarkSentResultSchema, PreviewResultSchema, ProfileSuggestionSchema, RunDetailSchema, RunListSchema,
+  ApplyForgeResultSchema, CheckLinksResultSchema, DigestSchema, FitCheckSchema, JobDetailSchema, JobListSchema,
+  MarkSentResultSchema, PeopleSchema, PreviewResultSchema, ProfileSuggestionSchema, RunDetailSchema, RunListSchema,
   SettingsSchema, SkillGapsSchema, SourceHealthSchema, StartRunResultSchema, StatusSchema,
-  type ApplyForgeResult, type CheckLinksResult, type Digest, type Filters, type JobDetail, type JobList,
-  type JobStatus, type JobsQuery, type MarkSentResult, type PreviewResult, type ProfileSuggestion,
+  type ApplyForgeResult, type CheckLinksResult, type Digest, type Filters, type FitCheck, type JobDetail, type JobList,
+  type JobStatus, type JobsQuery, type MarkSentResult, type People, type PreviewResult, type ProfileSuggestion,
   type RunDetail, type RunList, type Settings, type SkillGaps, type SourceHealth, type StartRunResult,
   type Status,
 } from './types'
@@ -38,6 +39,17 @@ export interface JobRadarOptions {
   token?: string
 }
 
+/** The AI choice from Preferences, sent like the Resume match calls so "Check fit" uses the same provider and key. */
+export interface FitLlm { provider?: string; model?: string; apiKey?: string }
+
+export function fitHeaders(llm?: FitLlm): Record<string, string> {
+  return {
+    'X-Workspace': workspaceSecret(),
+    ...(llm?.provider?.trim() ? { 'X-LLM-Provider': llm.provider.trim() } : {}),
+    ...(llm?.apiKey?.trim() ? { 'X-LLM-Key': llm.apiKey.trim() } : {}),
+  }
+}
+
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 function fallbackKind(status: number): JobRadarErrorKind {
@@ -50,9 +62,10 @@ function fallbackKind(status: number): JobRadarErrorKind {
 
 export async function request<T>(
   method: Method, path: string, schema: z.ZodType<T>, opts: JobRadarOptions, body?: unknown,
+  extraHeaders: Record<string, string> = {},
 ): Promise<T> {
   const f = opts.fetch ?? fetch
-  const headers: Record<string, string> = { Accept: 'application/json' }
+  const headers: Record<string, string> = { Accept: 'application/json', ...extraHeaders }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   const token = opts.token?.trim()
   if (token) headers.Authorization = `Bearer ${token}`
@@ -111,6 +124,10 @@ export function createJobRadarClient(opts: JobRadarOptions = {}) {
       request('PATCH', `/jobs/${enc(id)}`, JobDetailSchema, opts, { status }),
     sendToApplyForge: (id: string): Promise<ApplyForgeResult> =>
       request('POST', `/jobs/${enc(id)}/applyforge`, ApplyForgeResultSchema, opts),
+    suggestPeople: (id: string): Promise<People> => request('POST', `/jobs/${enc(id)}/people`, PeopleSchema, opts),
+    checkFit: (id: string, resumeText: string, llm?: FitLlm): Promise<FitCheck> =>
+      request('POST', `/jobs/${enc(id)}/fit`, FitCheckSchema, opts,
+        { resumeText, ...(llm?.model ? { model: llm.model } : {}) }, fitHeaders(llm)),
     pasteJob: (url: string, text?: string): Promise<JobDetail> =>
       request('POST', '/jobs/paste', JobDetailSchema, opts, text?.trim() ? { url, text } : { url }),
     checkLinks: (): Promise<CheckLinksResult> => request('POST', '/jobs/check-links', CheckLinksResultSchema, opts),
