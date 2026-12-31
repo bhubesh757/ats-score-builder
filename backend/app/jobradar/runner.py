@@ -1,0 +1,114 @@
+"""Runs the agent workflow once: creates the run, takes the database lock, records sources, steps and logs.
+
+Run lifecycle: queued -> running -> success | partial | failed; a scheduled tick while another run is active
+is recorded as skipped; a run cut off by a restart becomes interrupted on the next start.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta
+
+import httpx
+
+from ..config import Settings
+from ..llm import LLMClient, make_client, provider_configured
+from .models import JobRadarSettings
+from .pipeline.agents import AgentContext, default_agents, run_workflow
+from .sources.base import Source, SourceContext, build_sources
+from .store import LockBusy, Store, utcnow
+
+log = logging.getLogger("ats.jobradar")
+
+
+def secrets_from(app: Settings) -> dict[str, str]:
+    return {k: v for k, v in {
+        "ADZUNA_APP_ID": app.ADZUNA_APP_ID, "ADZUNA_APP_KEY": app.ADZUNA_APP_KEY,
+        "GMAIL_ACCESS_TOKEN": app.GMAIL_ACCESS_TOKEN,
+    }.items() if v}
+
+
+def llm_for(app: Settings) -> tuple[LLMClient | None, str]:
+    """The one LLM client every agent in a run shares (same provider and model as the ATS app)."""
+    if not provider_configured(app):
+        return None, "none"
+    client = make_client(app, None)
+    return client, getattr(client, "model", app.LLM_PROVIDER)
+
+
+class Runner:
+    def __init__(
+        self, store: Store, app: Settings, *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        now: Callable[[], datetime] = utcnow,
+        sources_factory: Callable[[JobRadarSettings, SourceContext], list[Source]] | None = None,
+        llm_factory: Callable[[Settings], tuple[LLMClient | None, str]] | None = None,
+    ):
+        self.store, self.app = store, app
+        self.transport, self.sleep, self.now = transport, sleep, now
+        self.sources_factory = sources_factory or build_sources
+        self.llm_factory = llm_factory or llm_for
+        self.tasks: set[asyncio.Task] = set()
+
+    def begin(self, trigger: str) -> int:
+        """Creates the run and takes the lock. Raises LockBusy (the run is recorded as skipped)."""
+        run_id = self.store.create_run(trigger, "queued", self.now())
+        try:
+            self.store.take_lock(run_id, self.now())
+        except LockBusy:
+            self.store.update_run(run_id, status="skipped", finished_at=self.now(), error="another run is active")
+            raise
+        return run_id
+
+    def start_background(self, trigger: str) -> int:
+        run_id = self.begin(trigger)
+        task = asyncio.get_running_loop().create_task(self.execute(run_id))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+        return run_id
+
+    async def run_once(self, trigger: str = "manual") -> int:
+        run_id = self.begin(trigger)
+        await self.execute(run_id)
+        return run_id
+
+    async def execute(self, run_id: int) -> None:
+        store, now = self.store, self.now()
+        settings = store.get_settings()
+        store.update_run(run_id, status="running", started_at=now)
+        store.purge_logs(30, now)
+
+        def write_log(level: str, stage: str, message: str, source: str = "") -> None:
+            store.add_log(run_id, level, stage, message, source, self.now())
+
+        try:
+            llm, model = self.llm_factory(self.app)
+            ctx_src = SourceContext(transport=self.transport, sleep=self.sleep, secrets=secrets_from(self.app),
+                                    warn=lambda m: write_log("warning", "fetch", m))
+            sources = self.sources_factory(settings, ctx_src)
+            write_log("info", "run", f"started; {len(sources)} sources; model {model}")
+            if not sources:
+                store.update_run(run_id, status="failed", finished_at=self.now(), error="no sources are turned on")
+                write_log("error", "run", "no sources are turned on")
+                return
+            last_ok = store.last_success_at()
+            floor = now - timedelta(days=settings.filters.maxAgeDays)
+            since = (last_ok - timedelta(days=1)) if last_ok and last_ok - timedelta(days=1) > floor else floor
+            ctx = AgentContext(store=store, run_id=run_id, settings=settings, now=now, llm=llm, model=model,
+                               log=write_log)
+            await run_workflow(ctx, default_agents(sources), [since])
+            failed = sum(1 for r in ctx.source_results if r["status"] == "failed")
+            status = "failed" if failed == len(ctx.source_results) else "partial" if failed else "success"
+            store.update_run(run_id, status=status, finished_at=self.now(), fetched=ctx.counts.get("fetched", 0),
+                             new_jobs=ctx.counts.get("new_jobs", 0), matched=ctx.counts.get("matched", 0),
+                             error="all sources failed" if status == "failed" else "")
+            write_log("info", "run", f"{status}: {ctx.counts.get('new_jobs', 0)} new, "
+                                     f"{ctx.counts.get('matched', 0)} matched, {ctx.llm_calls} model calls")
+        except Exception as e:
+            log.error("job radar run failed type=%s", type(e).__name__)
+            write_log("error", "run", f"pipeline error: {type(e).__name__}")
+            store.update_run(run_id, status="failed", finished_at=self.now(), error=f"pipeline error: {type(e).__name__}")
+        finally:
+            store.release_lock(run_id)

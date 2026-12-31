@@ -55,6 +55,12 @@ Legend: [x] done, [ ] open.
 - [x] Role pack = CV PDF + CV Overleaf .tex (user's template) + Outreach DOCX + Outreach PDF + README.txt
 - [x] CV PDF styled like the Overleaf template (grey section bars, right-aligned dates, bold lead-ins)
 
+## 0.5.0: Job Radar merged in
+- [x] Job Radar (app/jobradar, src/jobradar): finds jobs from Greenhouse, Lever, Ashby, Adzuna and Gmail alerts every 6 hours, scores and triages them, and sends a job to the resume matcher with "Tailor"
+- [x] Off unless JOBRADAR_ENABLED=true; set JOBRADAR_TOKEN on any shared server; its own SQLite file (JOBRADAR_DB_PATH)
+- [x] Docs in docs/job-radar; contract fixtures regenerated against the merged backend
+- [ ] Turn it on for nova: a volume for the SQLite file plus JOBRADAR_ENABLED and JOBRADAR_TOKEN in deploy/nova/.env
+
 ## 0.4.1: no more timeouts after analysing
 - [x] Time limit 240s with a real `timeout` error (504) and no retry (tokens already spent); short connect timeout
 - [x] Gemini 3+: thinkingLevel low (dropped automatically if a model refuses it); OpenRouter: reasoning effort low

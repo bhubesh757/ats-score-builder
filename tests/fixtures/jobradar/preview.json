@@ -1,0 +1,22 @@
+{
+ "total": 16,
+ "match": 1,
+ "review": 7,
+ "rejected": 8,
+ "changed": [
+  {
+   "id": "62ba58f640c8be0fb7bd29855c31a6c5",
+   "title": "GenAI Engineer",
+   "company": "Brightpath",
+   "from": "match",
+   "to": "review"
+  },
+  {
+   "id": "a4a3b6e09751a9336a6a1abeb1f1bcca",
+   "title": "Python Developer",
+   "company": "Brightpath",
+   "from": "match",
+   "to": "review"
+  }
+ ]
+}

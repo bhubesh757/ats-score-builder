@@ -1,0 +1,11 @@
+{"jobs": [
+ {"id": "tw-1", "title": "Software Development Engineer I", "jobUrl": "https://jobs.ashbyhq.com/tidewater/tw-1", "isListed": true,
+  "location": "Chennai, India", "isRemote": false, "publishedAt": "2026-12-30T20:00:00Z",
+  "descriptionPlain": "Requirements: 0-2 years of experience. Python or Java, data structures and algorithms, REST APIs, Git. Nice to have: AWS.",
+  "compensation": {"compensationTierSummary": "INR 12L - 18L"}},
+ {"id": "tw-2", "title": "Platform Engineer (SRE)", "jobUrl": "https://jobs.ashbyhq.com/tidewater/tw-2", "isListed": true,
+  "location": "San Francisco, CA", "isRemote": false, "publishedAt": "2026-12-30T08:00:00Z",
+  "descriptionPlain": "Requirements: 2+ years of experience. Kubernetes, Terraform, Python."},
+ {"id": "tw-3", "title": "Hidden role", "jobUrl": "https://jobs.ashbyhq.com/tidewater/tw-3", "isListed": false,
+  "location": "Chennai, India", "publishedAt": "2026-12-30T08:00:00Z", "descriptionPlain": "Not listed."}
+]}

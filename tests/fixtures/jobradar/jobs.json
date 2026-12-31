@@ -1,0 +1,533 @@
+{
+ "items": [
+  {
+   "id": "cad059665fa8481c66156ad2bebd5bd5",
+   "company": "Northwind Labs",
+   "title": "AI Engineer, Agents",
+   "location": "Remote India",
+   "postedAt": "2026-12-30T15:30:00+00:00",
+   "score": 88,
+   "decision": "match",
+   "rejectReason": "",
+   "reason": "Matched Python, REST APIs, LangChain, LangGraph, MCP; missing RAG, vector database",
+   "status": "new",
+   "sources": [
+    "sample:greenhouse"
+   ],
+   "links": [
+    {
+     "source": "sample:greenhouse",
+     "url": "https://boards.greenhouse.io/northwindlabs/jobs/1002"
+    }
+   ],
+   "matchedSkills": [
+    "Python",
+    "REST APIs",
+    "LangChain",
+    "LangGraph",
+    "MCP"
+   ],
+   "missingSkills": [
+    "RAG",
+    "vector database"
+   ],
+   "minExperience": 0.0,
+   "salary": "",
+   "closed": false,
+   "applyforgeJobId": null,
+   "firstSeenAt": "2026-12-31T06:30:00+00:00",
+   "lastSeenAt": "2026-12-31T06:30:00+00:00"
+  },
+  {
+   "id": "62ba58f640c8be0fb7bd29855c31a6c5",
+   "company": "Brightpath",
+   "title": "GenAI Engineer",
+   "location": "Hyderabad, India",
+   "postedAt": "2026-12-31T00:30:00+00:00",
+   "score": 66,
+   "decision": "match",
+   "rejectReason": "",
+   "reason": "Matched Python, REST APIs, LangGraph, MCP; missing FastAPI, LLM, RAG, prompt engineering, Docker. Triage: Strong rule score 66 with no open questions.",
+   "status": "new",
+   "sources": [
+    "sample:lever",
+    "sample:linkedin_alert"
+   ],
+   "links": [
+    {
+     "source": "sample:lever",
+     "url": "https://jobs.lever.co/brightpath/bp-1"
+    },
+    {
+     "source": "sample:linkedin_alert",
+     "url": "https://www.linkedin.com/jobs/view/4100000001/"
+    }
+   ],
+   "matchedSkills": [
+    "Python",
+    "REST APIs",
+    "LangGraph",
+    "MCP"
+   ],
+   "missingSkills": [
+    "FastAPI",
+    "LLM",
+    "RAG",
+    "prompt engineering",
+    "Docker"
+   ],
+   "minExperience": 2.0,
+   "salary": "",
+   "closed": false,
+   "applyforgeJobId": null,
+   "firstSeenAt": "2026-12-31T06:30:00+00:00",
+   "lastSeenAt": "2026-12-31T06:30:00+00:00"
+  },
+  {
+   "id": "a4a3b6e09751a9336a6a1abeb1f1bcca",
+   "company": "Brightpath",
+   "title": "Python Developer",
+   "location": "Pune, India",
+   "postedAt": "2026-12-30T15:30:00+00:00",
+   "score": 65,
+   "decision": "match",
+   "rejectReason": "",
+   "reason": "Matched Python, PowerShell, REST APIs; missing SQL, Linux, Azure, automation. Triage: Strong rule score 65 with no open questions.",
+   "status": "new",
+   "sources": [
+    "sample:lever"
+   ],
+   "links": [
+    {
+     "source": "sample:lever",
+     "url": "https://jobs.lever.co/brightpath/bp-3"
+    }
+   ],
+   "matchedSkills": [
+    "Python",
+    "PowerShell",
+    "REST APIs"
+   ],
+   "missingSkills": [
+    "SQL",
+    "Linux",
+    "Azure",
+    "automation"
+   ],
+   "minExperience": 1.0,
+   "salary": "",
+   "closed": false,
+   "applyforgeJobId": null,
+   "firstSeenAt": "2026-12-31T06:30:00+00:00",
+   "lastSeenAt": "2026-12-31T06:30:00+00:00"
+  },
+  {
+   "id": "bd2041c635f7153d49f6805e29a6a682",
+   "company": "Northwind Labs",
+   "title": "Associate Site Reliability Engineer",
+   "location": "Bengaluru, India",
+   "postedAt": "2026-12-31T00:30:00+00:00",
+   "score": 59,
+   "decision": "review",
+   "rejectReason": "",
+   "reason": "Matched Python, PowerShell; missing scripting, Kubernetes, Prometheus, Linux, incident management. Triage: Needs a human look: borderline score.",
+   "status": "new",
+   "sources": [
+    "sample:adzuna",
+    "sample:greenhouse"
+   ],
+   "links": [
+    {
+     "source": "sample:adzuna",
+     "url": "https://www.adzuna.in/details/az-1"
+    },
+    {
+     "source": "sample:greenhouse",
+     "url": "https://boards.greenhouse.io/northwindlabs/jobs/1001"
+    }
+   ],
+   "matchedSkills": [
+    "Python",
+    "PowerShell"
+   ],
+   "missingSkills": [
+    "scripting",
+    "Kubernetes",
+    "Prometheus",
+    "Linux",
+    "incident management",
+    "Terraform"
+   ],
+   "minExperience": 1.0,
+   "salary": "900,000-1,400,000",
+   "closed": false,
+   "applyforgeJobId": null,
+   "firstSeenAt": "2026-12-31T06:30:00+00:00",
+   "lastSeenAt": "2026-12-31T06:30:00+00:00"
+  },
+  {
+   "id": "d5ea88901197b6207fb3e0309d74ea74",
+   "company": "Larkspur Systems",
+   "title": "Site Reliability Engineer I",
+   "location": "Bengaluru, Karnataka, India",
+   "postedAt": "2026-12-31T05:30:00+00:00",
+   "score": 57,
+   "decision": "review",
+   "rejectReason": "",
+   "reason": "no JD text in the alert; open the link (review: experience not stated). Triage: Needs a human look: experience not stated.",
+   "status": "new",
+   "sources": [
+    "sample:linkedin_alert"
+   ],
+   "links": [
+    {
+     "source": "sample:linkedin_alert",
+     "url": "https://www.linkedin.com/jobs/view/4100000002/"
+    }
+   ],
+   "matchedSkills": [],
+   "missingSkills": [],
+   "minExperience": null,
+   "salary": "",
+   "closed": false,
+   "applyforgeJobId": null,
+   "firstSeenAt": "2026-12-31T06:30:00+00:00",
+   "lastSeenAt": "2026-12-31T06:30:00+00:00"
+  },
+  {
+   "id": "71769a3ae3c88db29fced188648e0434",
+   "company": "Ember Cloud",
+   "title": "Python Developer & Automation",
+   "location": "Remote",
+   "postedAt": "2026-12-31T05:30:00+00:00",
+   "score": 57,
+   "decision": "review",
+   "rejectReason": "",
+   "reason": "Matched Python; no JD text in the alert; open the link (review: experience not stated). Triage: Needs a human look: experience not stated.",
+   "status": "new",
+   "sources": [
+    "sample:linkedin_alert"
+   ],
+   "links": [
+    {
+     "source": "sample:linkedin_alert",
+     "url": "https://www.linkedin.com/jobs/view/4100000003/"
+    }
+   ],
+   "matchedSkills": [
+    "Python"
+   ],
+   "missingSkills": [],
+   "minExperience": null,
+   "salary": "",
+   "closed": false,
+   "applyforgeJobId": null,
+   "firstSeenAt": "2026-12-31T06:30:00+00:00",
+   "lastSeenAt": "2026-12-31T06:30:00+00:00"
+  },
+  {
+   "id": "5a11ca9b56c1753a7a381346a859a209",
+   "company": "Tidewater",
+   "title": "Software Development Engineer I",
+   "location": "Chennai, India",
+   "postedAt": "2026-12-31T02:30:00+00:00",
+   "score": 55,
+   "decision": "review",
+   "rejectReason": "",
+   "reason": "Matched Python, REST APIs; missing Java, AWS, Git, data structures, algorithms. Triage: Needs a human look: borderline score.",
+   "status": "new",
+   "sources": [
+    "sample:ashby"
+   ],
+   "links": [
+    {
+     "source": "sample:ashby",
+     "url": "https://jobs.ashbyhq.com/tidewater/tw-1"
+    }
+   ],
+   "matchedSkills": [
+    "Python",
+    "REST APIs"
+   ],
+   "missingSkills": [
+    "Java",
+    "AWS",
+    "Git",
+    "data structures",
+    "algorithms"
+   ],
+   "minExperience": 0.0,
+   "salary": "INR 12L - 18L",
+   "closed": false,
+   "applyforgeJobId": null,
+   "firstSeenAt": "2026-12-31T06:30:00+00:00",
+   "lastSeenAt": "2026-12-31T06:30:00+00:00"
+  },
+  {
+   "id": "4949c89eb41a69763e99757a68c8312e",
+   "company": "Quillstone",
+   "title": "AI/ML Engineer",
+   "location": "Mumbai, India",
+   "postedAt": "2026-12-30T21:30:00+00:00",
+   "score": 54,
+   "decision": "review",
+   "rejectReason": "",
+   "reason": "Matched Python (review: experience not stated). Triage: Needs a human look: experience not stated.",
+   "status": "new",
+   "sources": [
+    "sample:adzuna"
+   ],
+   "links": [
+    {
+     "source": "sample:adzuna",
+     "url": "https://www.adzuna.in/details/az-4"
+    }
+   ],
+   "matchedSkills": [
+    "Python"
+   ],
+   "missingSkills": [],
+   "minExperience": null,
+   "salary": "",
+   "closed": false,
+   "applyforgeJobId": null,
+   "firstSeenAt": "2026-12-31T06:30:00+00:00",
+   "lastSeenAt": "2026-12-31T06:30:00+00:00"
+  },
+  {
+   "id": "707fa762f774a7560a73ae6c3ae7cbfb",
+   "company": "Accenture",
+   "title": "Python Automation Engineer",
+   "location": "Bengaluru, India",
+   "postedAt": "2026-12-30T17:30:00+00:00",
+   "score": 0,
+   "decision": "rejected",
+   "rejectReason": "blocked company: Accenture",
+   "reason": "",
+   "status": "new",
+   "sources": [
+    "sample:adzuna"
+   ],
+   "links": [
+    {
+     "source": "sample:adzuna",
+     "url": "https://www.adzuna.in/details/az-2"
+    }
+   ],
+   "matchedSkills": [],
+   "missingSkills": [],
+   "minExperience": 1.0,
+   "salary": "",
+   "closed": false,
+   "applyforgeJobId": null,
+   "firstSeenAt": "2026-12-31T06:30:00+00:00",
+   "lastSeenAt": "2026-12-31T06:30:00+00:00"
+  },
+  {
+   "id": "75242ab30538439b5203cb2280eb6004",
+   "company": "Harbor Analytics",
+   "title": "SRE Engineer",
+   "location": "Gurugram, India",
+   "postedAt": "2026-12-24T15:30:00+00:00",
+   "score": 0,
+   "decision": "rejected",
+   "rejectReason": "posted 6 days ago (limit 3)",
+   "reason": "",
+   "status": "new",
+   "sources": [
+    "sample:adzuna"
+   ],
+   "links": [
+    {
+     "source": "sample:adzuna",
+     "url": "https://www.adzuna.in/details/az-3"
+    }
+   ],
+   "matchedSkills": [],
+   "missingSkills": [],
+   "minExperience": 1.0,
+   "salary": "",
+   "closed": false,
+   "applyforgeJobId": null,
+   "firstSeenAt": "2026-12-31T06:30:00+00:00",
+   "lastSeenAt": "2026-12-31T06:30:00+00:00"
+  },
+  {
+   "id": "719b8e62c7604ebdaf5fa6687310c774",
+   "company": "Tidewater",
+   "title": "Platform Engineer (SRE)",
+   "location": "San Francisco, CA",
+   "postedAt": "2026-12-30T14:30:00+00:00",
+   "score": 0,
+   "decision": "rejected",
+   "rejectReason": "location San Francisco, CA is not in India, Remote India",
+   "reason": "",
+   "status": "new",
+   "sources": [
+    "sample:ashby"
+   ],
+   "links": [
+    {
+     "source": "sample:ashby",
+     "url": "https://jobs.ashbyhq.com/tidewater/tw-2"
+    }
+   ],
+   "matchedSkills": [],
+   "missingSkills": [],
+   "minExperience": 2.0,
+   "salary": "",
+   "closed": false,
+   "applyforgeJobId": null,
+   "firstSeenAt": "2026-12-31T06:30:00+00:00",
+   "lastSeenAt": "2026-12-31T06:30:00+00:00"
+  },
+  {
+   "id": "111ddfc238087400a4ba54e89f1a1195",
+   "company": "Northwind Labs",
+   "title": "Senior Staff Software Engineer",
+   "location": "Bengaluru, India",
+   "postedAt": "2026-12-30T18:30:00+00:00",
+   "score": 0,
+   "decision": "rejected",
+   "rejectReason": "asks 10+ years (your stretch limit is 3)",
+   "reason": "",
+   "status": "new",
+   "sources": [
+    "sample:greenhouse"
+   ],
+   "links": [
+    {
+     "source": "sample:greenhouse",
+     "url": "https://boards.greenhouse.io/northwindlabs/jobs/1003"
+    }
+   ],
+   "matchedSkills": [],
+   "missingSkills": [],
+   "minExperience": 10.0,
+   "salary": "",
+   "closed": false,
+   "applyforgeJobId": null,
+   "firstSeenAt": "2026-12-31T06:30:00+00:00",
+   "lastSeenAt": "2026-12-31T06:30:00+00:00"
+  },
+  {
+   "id": "d6d34955a7dd7bb31514c88bc8c106b6",
+   "company": "Northwind Labs",
+   "title": "Graduate Python Developer",
+   "location": "Pune, India",
+   "postedAt": "2026-12-30T16:30:00+00:00",
+   "score": 0,
+   "decision": "rejected",
+   "rejectReason": "blocked word: campus only",
+   "reason": "",
+   "status": "new",
+   "sources": [
+    "sample:greenhouse"
+   ],
+   "links": [
+    {
+     "source": "sample:greenhouse",
+     "url": "https://boards.greenhouse.io/northwindlabs/jobs/1004"
+    }
+   ],
+   "matchedSkills": [],
+   "missingSkills": [],
+   "minExperience": null,
+   "salary": "",
+   "closed": false,
+   "applyforgeJobId": null,
+   "firstSeenAt": "2026-12-31T06:30:00+00:00",
+   "lastSeenAt": "2026-12-31T06:30:00+00:00"
+  },
+  {
+   "id": "19ee3c858b3a14a77724da1f34da6d95",
+   "company": "Brightpath",
+   "title": "Frontend Developer (React)",
+   "location": "Hyderabad, India",
+   "postedAt": "2026-12-30T23:30:00+00:00",
+   "score": 0,
+   "decision": "rejected",
+   "rejectReason": "title is not one of your roles",
+   "reason": "",
+   "status": "new",
+   "sources": [
+    "sample:lever"
+   ],
+   "links": [
+    {
+     "source": "sample:lever",
+     "url": "https://jobs.lever.co/brightpath/bp-2"
+    }
+   ],
+   "matchedSkills": [],
+   "missingSkills": [],
+   "minExperience": 1.0,
+   "salary": "",
+   "closed": false,
+   "applyforgeJobId": null,
+   "firstSeenAt": "2026-12-31T06:30:00+00:00",
+   "lastSeenAt": "2026-12-31T06:30:00+00:00"
+  },
+  {
+   "id": "5d4e0208150201bb04a7521806d2a037",
+   "company": "Saffron Tech",
+   "title": "DevOps Engineer",
+   "location": "Chennai",
+   "postedAt": "2026-12-31T05:00:00+00:00",
+   "score": 0,
+   "decision": "rejected",
+   "rejectReason": "title is not one of your roles",
+   "reason": "",
+   "status": "new",
+   "sources": [
+    "sample:naukri_alert"
+   ],
+   "links": [
+    {
+     "source": "sample:naukri_alert",
+     "url": "https://www.naukri.com/job-listings-devops-engineer-saffron-tech-chennai-1-to-3-years-301224900111"
+    }
+   ],
+   "matchedSkills": [],
+   "missingSkills": [],
+   "minExperience": 1.0,
+   "salary": "",
+   "closed": false,
+   "applyforgeJobId": null,
+   "firstSeenAt": "2026-12-31T06:30:00+00:00",
+   "lastSeenAt": "2026-12-31T06:30:00+00:00"
+  },
+  {
+   "id": "ca5bc7943b529826e3d8f4ae46557ba2",
+   "company": "Orbit AI",
+   "title": "AI Engineer",
+   "location": "Bengaluru",
+   "postedAt": "2026-12-31T05:00:00+00:00",
+   "score": 0,
+   "decision": "rejected",
+   "rejectReason": "asks 4+ years (your stretch limit is 3)",
+   "reason": "",
+   "status": "new",
+   "sources": [
+    "sample:naukri_alert"
+   ],
+   "links": [
+    {
+     "source": "sample:naukri_alert",
+     "url": "https://www.naukri.com/job-listings-ai-engineer-orbit-ai-bengaluru-4-to-8-years-301224900222"
+    }
+   ],
+   "matchedSkills": [],
+   "missingSkills": [],
+   "minExperience": 4.0,
+   "salary": "",
+   "closed": false,
+   "applyforgeJobId": null,
+   "firstSeenAt": "2026-12-31T06:30:00+00:00",
+   "lastSeenAt": "2026-12-31T06:30:00+00:00"
+  }
+ ],
+ "total": 16,
+ "page": 1,
+ "pageSize": 50
+}

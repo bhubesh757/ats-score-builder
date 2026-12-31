@@ -334,6 +334,10 @@ class MockLLM:
         elif task == "outreach":
             result = template_outreach(i["resume"], i["jd"], i.get("company", ""), i.get("referrer", ""),
                                        i.get("jobUrl", ""), i.get("jobId", ""))
+        elif task == "jobradar_triage":
+            from .jobradar.pipeline.agents import mock_triage
+
+            result = mock_triage(i)
         else:
             raise ValueError(f"mock provider: unknown task {task!r}")
         return model_cls.model_validate(result.model_dump())

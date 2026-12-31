@@ -10,3 +10,7 @@ __pycache__/
 demo.html
 extension-dist/
 extension-dist.zip
+jobradar.db
+*.db-wal
+*.db-shm
+backend/*.db

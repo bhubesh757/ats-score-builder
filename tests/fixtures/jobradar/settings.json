@@ -1,0 +1,71 @@
+{
+ "filters": {
+  "roles": [
+   "SRE",
+   "SDE",
+   "AI Engineer",
+   "GenAI Engineer",
+   "Python Developer"
+  ],
+  "maxMinExperience": 2,
+  "stretchExperience": 3,
+  "locations": [
+   "India",
+   "Remote India"
+  ],
+  "companiesAllow": [],
+  "companiesBlock": [
+   "Accenture"
+  ],
+  "blockWords": [
+   "campus only",
+   "final year students"
+  ],
+  "maxAgeDays": 3,
+  "skills": [
+   "Python",
+   "PowerShell",
+   "MCP",
+   "REST API",
+   "LangChain",
+   "LangGraph"
+  ],
+  "thresholds": {
+   "match": 70,
+   "review": 50
+  }
+ },
+ "sources": {
+  "samples": {
+   "enabled": true
+  },
+  "greenhouse": [],
+  "lever": [],
+  "ashby": [],
+  "adzuna": {
+   "enabled": false,
+   "country": "in",
+   "what": "python developer",
+   "where": "India",
+   "maxDaysOld": 3,
+   "pages": 1
+  },
+  "gmail": {
+   "enabled": false,
+   "query": "from:(jobalerts-noreply@linkedin.com OR jobs-noreply@linkedin.com OR naukrialerts@naukri.com OR info@naukri.com)"
+  }
+ },
+ "schedule": {
+  "hours": [
+   0,
+   6,
+   12,
+   18
+  ],
+  "timezone": "Asia/Kolkata"
+ },
+ "llm": {
+  "maxCallsPerRun": 40,
+  "triageReview": true
+ }
+}

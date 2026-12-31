@@ -1,0 +1,183 @@
+{
+ "id": 1,
+ "trigger": "schedule",
+ "status": "success",
+ "startedAt": "2026-12-31T06:30:00+00:00",
+ "finishedAt": "2026-12-31T06:30:00+00:00",
+ "durationMs": 0,
+ "fetched": 18,
+ "newJobs": 16,
+ "matched": 3,
+ "error": "",
+ "sources": [
+  {
+   "source": "samples",
+   "status": "ok",
+   "fetched": 18,
+   "durationMs": 10,
+   "errorCode": "",
+   "errorText": ""
+  }
+ ],
+ "logs": [
+  {
+   "at": "2026-12-31T06:30:00+00:00",
+   "level": "info",
+   "stage": "run",
+   "source": "",
+   "message": "started; 1 sources; model mock"
+  },
+  {
+   "at": "2026-12-31T06:30:00+00:00",
+   "level": "info",
+   "stage": "fetch",
+   "source": "samples",
+   "message": "18 jobs"
+  },
+  {
+   "at": "2026-12-31T06:30:00+00:00",
+   "level": "info",
+   "stage": "fetch",
+   "source": "",
+   "message": "ok: 1 sources, 0 failed"
+  },
+  {
+   "at": "2026-12-31T06:30:00+00:00",
+   "level": "info",
+   "stage": "normalise",
+   "source": "",
+   "message": "ok"
+  },
+  {
+   "at": "2026-12-31T06:30:00+00:00",
+   "level": "info",
+   "stage": "dedupe",
+   "source": "",
+   "message": "ok: 2 duplicates merged; 2 jobs seen on 2+ sources"
+  },
+  {
+   "at": "2026-12-31T06:30:00+00:00",
+   "level": "info",
+   "stage": "filter",
+   "source": "",
+   "message": "ok: 8 rejected by rules"
+  },
+  {
+   "at": "2026-12-31T06:30:00+00:00",
+   "level": "info",
+   "stage": "requirements",
+   "source": "",
+   "message": "ok: 6 by model, 0 from earlier runs, 0 by keyword rules"
+  },
+  {
+   "at": "2026-12-31T06:30:00+00:00",
+   "level": "info",
+   "stage": "score",
+   "source": "",
+   "message": "ok: 1 match, 7 review, 8 rejected"
+  },
+  {
+   "at": "2026-12-31T06:30:00+00:00",
+   "level": "info",
+   "stage": "triage",
+   "source": "",
+   "message": "ok: 7 reviewed by model: 2 promoted, 0 rejected"
+  },
+  {
+   "at": "2026-12-31T06:30:00+00:00",
+   "level": "info",
+   "stage": "store",
+   "source": "",
+   "message": "ok: 16 new, 0 updated"
+  },
+  {
+   "at": "2026-12-31T06:30:00+00:00",
+   "level": "info",
+   "stage": "run",
+   "source": "",
+   "message": "success: 16 new, 3 matched, 13 model calls"
+  }
+ ],
+ "agents": [
+  {
+   "agent": "fetch",
+   "model": "mock",
+   "status": "ok",
+   "itemsIn": 1,
+   "itemsOut": 18,
+   "llmCalls": 0,
+   "durationMs": 11,
+   "note": "1 sources, 0 failed"
+  },
+  {
+   "agent": "normalise",
+   "model": "mock",
+   "status": "ok",
+   "itemsIn": 18,
+   "itemsOut": 18,
+   "llmCalls": 0,
+   "durationMs": 3,
+   "note": ""
+  },
+  {
+   "agent": "dedupe",
+   "model": "mock",
+   "status": "ok",
+   "itemsIn": 18,
+   "itemsOut": 16,
+   "llmCalls": 0,
+   "durationMs": 0,
+   "note": "2 duplicates merged; 2 jobs seen on 2+ sources"
+  },
+  {
+   "agent": "filter",
+   "model": "mock",
+   "status": "ok",
+   "itemsIn": 16,
+   "itemsOut": 16,
+   "llmCalls": 0,
+   "durationMs": 4,
+   "note": "8 rejected by rules"
+  },
+  {
+   "agent": "requirements",
+   "model": "mock",
+   "status": "ok",
+   "itemsIn": 16,
+   "itemsOut": 16,
+   "llmCalls": 6,
+   "durationMs": 121,
+   "note": "6 by model, 0 from earlier runs, 0 by keyword rules"
+  },
+  {
+   "agent": "score",
+   "model": "mock",
+   "status": "ok",
+   "itemsIn": 16,
+   "itemsOut": 16,
+   "llmCalls": 0,
+   "durationMs": 18,
+   "note": "1 match, 7 review, 8 rejected"
+  },
+  {
+   "agent": "triage",
+   "model": "mock",
+   "status": "ok",
+   "itemsIn": 16,
+   "itemsOut": 16,
+   "llmCalls": 7,
+   "durationMs": 1,
+   "note": "7 reviewed by model: 2 promoted, 0 rejected"
+  },
+  {
+   "agent": "store",
+   "model": "mock",
+   "status": "ok",
+   "itemsIn": 16,
+   "itemsOut": 16,
+   "llmCalls": 0,
+   "durationMs": 2,
+   "note": "16 new, 0 updated"
+  }
+ ]
+}

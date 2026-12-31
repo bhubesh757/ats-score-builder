@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 
 DEFAULT_MODELS = ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash"]
 
@@ -34,6 +34,17 @@ class Settings(BaseSettings):
     # Seconds to wait for one model call. Thinking models (Gemini 3 preview, GPT-6, Claude) can take well over a minute
     # on a full resume; a shorter limit cuts the call off after the provider has already spent the tokens.
     REQUEST_TIMEOUT: float = 240.0
+
+    # ---- Job Radar (app/jobradar). Off unless JOBRADAR_ENABLED=true. ----
+    JOBRADAR_ENABLED: bool = False
+    JOBRADAR_TOKEN: str = ""  # when set, Job Radar calls need "Authorization: Bearer <token>"
+    JOBRADAR_DB_PATH: str = "jobradar.db"
+    JOBRADAR_SCHEDULER: bool = True  # run the 6-hourly scheduler in this process (one process only)
+    ADZUNA_APP_ID: str = ""
+    ADZUNA_APP_KEY: str = ""
+    GMAIL_ACCESS_TOKEN: str = ""  # OAuth access token with the gmail.readonly scope only
+    APPLYFORGE_BASE_URL: str = ""  # e.g. http://localhost:8080 (ApplyForge backend)
+    APPLYFORGE_TOKEN: str = ""  # ApplyForge bearer token (from its /v1/auth/token)
     # Automatic model fallback: per-attempt time limit when other models are left to try, and how many to try.
     MODEL_FALLBACK: bool = True
     FALLBACK_TIMEOUT: float = 90.0
