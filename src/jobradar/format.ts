@@ -272,3 +272,8 @@ export function statusErrorMessage(e: { kind: string; status?: number }): string
   if (e.kind === 'network') return 'Could not reach the Job Radar server.'
   return 'Job Radar could not load its status.'
 }
+
+/** True when every source of a job is the made-up sample feed ('sample:greenhouse', ...). A real link makes it real. */
+export function isSampleJob(sources: readonly string[]): boolean {
+  return sources.length > 0 && sources.every((s) => s === 'samples' || s.startsWith('sample:'))
+}

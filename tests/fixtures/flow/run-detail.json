@@ -1,0 +1,91 @@
+{
+ "id": 42,
+ "trigger": "manual",
+ "status": "partial",
+ "startedAt": "2026-12-31T06:30:00+00:00",
+ "finishedAt": "2026-12-31T06:30:09+00:00",
+ "durationMs": 9400,
+ "fetched": 243,
+ "newJobs": 20,
+ "matched": 4,
+ "error": "",
+ "flowId": "default",
+ "sources": [
+  {
+   "source": "remotive",
+   "status": "failed",
+   "fetched": 0,
+   "durationMs": 20010,
+   "errorCode": "timeout",
+   "errorText": "request timed out"
+  }
+ ],
+ "logs": [
+  {
+   "at": "2026-12-31T06:30:00+00:00",
+   "level": "info",
+   "stage": "run",
+   "source": "",
+   "message": "started"
+  }
+ ],
+ "agents": [
+  {
+   "agent": "fetch",
+   "model": "",
+   "status": "ok",
+   "itemsIn": 0,
+   "itemsOut": 243,
+   "llmCalls": 0,
+   "durationMs": 20010,
+   "note": ""
+  }
+ ],
+ "steps": [
+  {
+   "seq": 1,
+   "instanceId": "s1",
+   "pluginId": "remotive",
+   "name": "Remotive",
+   "kind": "source",
+   "status": "failed",
+   "itemsIn": 0,
+   "itemsOut": 0,
+   "llmCalls": 0,
+   "durationMs": 20010,
+   "errorCode": "timeout",
+   "errorText": "request timed out",
+   "note": ""
+  },
+  {
+   "seq": 2,
+   "instanceId": "f1",
+   "pluginId": "location_filter",
+   "name": "Location filter",
+   "kind": "step",
+   "status": "ok",
+   "itemsIn": 243,
+   "itemsOut": 31,
+   "llmCalls": 0,
+   "durationMs": 3,
+   "errorCode": "",
+   "errorText": "",
+   "note": ""
+  },
+  {
+   "seq": 3,
+   "instanceId": "o1",
+   "pluginId": "store",
+   "name": "Store",
+   "kind": "output",
+   "status": "ok",
+   "itemsIn": 31,
+   "itemsOut": 31,
+   "llmCalls": 0,
+   "durationMs": 12,
+   "errorCode": "",
+   "errorText": "",
+   "note": ""
+  }
+ ]
+}

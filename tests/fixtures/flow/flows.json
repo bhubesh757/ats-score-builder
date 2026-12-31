@@ -1,0 +1,62 @@
+{
+ "items": [
+  {
+   "id": "default",
+   "name": "Default",
+   "isDefault": true,
+   "instances": [
+    {
+     "instanceId": "s1",
+     "pluginId": "remotive",
+     "enabled": true,
+     "config": {
+      "search": "python"
+     }
+    },
+    {
+     "instanceId": "f1",
+     "pluginId": "location_filter",
+     "enabled": true,
+     "config": {
+      "locations": [
+       "India",
+       "Remote India"
+      ]
+     }
+    },
+    {
+     "instanceId": "o1",
+     "pluginId": "store",
+     "enabled": true,
+     "config": {}
+    }
+   ],
+   "schedule": {
+    "enabled": true,
+    "hours": [
+     9
+    ],
+    "timezone": "Asia/Kolkata"
+   },
+   "llm": {
+    "maxCallsPerRun": 20
+   },
+   "createdAt": "2026-12-31T06:00:00+00:00",
+   "updatedAt": "2026-12-31T06:00:00+00:00",
+   "lastRun": {
+    "id": 42,
+    "trigger": "manual",
+    "status": "partial",
+    "startedAt": "2026-12-31T06:30:00+00:00",
+    "finishedAt": "2026-12-31T06:30:09+00:00",
+    "durationMs": 9400,
+    "fetched": 243,
+    "newJobs": 20,
+    "matched": 4,
+    "error": "",
+    "flowId": "default"
+   },
+   "nextRunAt": "2026-12-31T03:30:00+00:00"
+  }
+ ]
+}

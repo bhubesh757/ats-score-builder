@@ -1,0 +1,52 @@
+{
+ "items": [
+  {
+   "id": "custom.himalayas-custom",
+   "template": "http_json",
+   "kind": "source",
+   "version": 1,
+   "definition": {
+    "name": "Himalayas custom",
+    "description": "",
+    "secrets": [],
+    "allowedHosts": [],
+    "configSchema": {
+     "type": "object",
+     "properties": {
+      "q": {
+       "type": "string",
+       "title": "Keyword",
+       "default": "python"
+      }
+     }
+    },
+    "spec": {
+     "method": "GET",
+     "url": "https://himalayas.app/jobs/api/search",
+     "query": {
+      "q": "{{config.q}}",
+      "country": "IN"
+     },
+     "items": "jobs[*]",
+     "fields": {
+      "title": "title",
+      "url": "applicationLink",
+      "company": "companyName",
+      "location": "locationRestrictions[*]",
+      "description": "description",
+      "postedAt": "pubDate"
+     },
+     "pagination": {
+      "type": "page",
+      "param": "page",
+      "start": 1,
+      "maxPages": 2
+     }
+    }
+   },
+   "secrets": [],
+   "createdAt": "2026-12-31T06:00:00+00:00",
+   "updatedAt": "2026-12-31T06:00:00+00:00"
+  }
+ ]
+}

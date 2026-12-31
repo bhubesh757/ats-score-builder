@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   allowedNextStatuses, breakdownRows, BREAKDOWN_MAX, canSendToApplyForge, canTransition, decisionTone, DEFAULT_HOURS,
-  filterLogs, formatClock, formatDateTime, formatDuration, formatHours, formatList, isRunActive, jobSources,
+  filterLogs, formatClock, formatDateTime, formatDuration, formatHours, formatList, isRunActive, isSampleJob, jobSources,
   jobStatusTone, JOB_STATUS_LABEL, JOB_TRANSITIONS, logLevelTone, nextPollMs, parseList, POLL_ACTIVE_MS,
   POLL_IDLE_MS, primaryUrl, relativeTime, runJustFinished, runStatusTone, RUN_STATUS_LABEL, runSummary,
   safeUrl, sameList, scoreTone, sortJobs, sourceStatusTone, statusErrorMessage, toggleHour, validateFilters,
@@ -323,5 +323,14 @@ describe('statusErrorMessage', () => {
     expect(statusErrorMessage({ kind: 'auth' })).toMatch(/token/)
     expect(statusErrorMessage({ kind: 'network' })).toMatch(/reach/)
     expect(statusErrorMessage({ kind: 'server' })).toMatch(/could not load/)
+  })
+})
+
+describe('isSampleJob', () => {
+  it('is true only when every source is the sample feed', () => {
+    expect(isSampleJob(['sample:greenhouse', 'sample:lever'])).toBe(true)
+    expect(isSampleJob(['samples'])).toBe(true)
+    expect(isSampleJob(['sample:greenhouse', 'greenhouse'])).toBe(false)
+    expect(isSampleJob([])).toBe(false)
   })
 })

@@ -82,6 +82,7 @@ export const RunSchema = z.object({
   newJobs: num,
   matched: num,
   error: str,
+  flowId: z.string().optional(),
 })
 export type Run = z.infer<typeof RunSchema>
 
@@ -114,7 +115,26 @@ export const AgentStepSchema = z.object({
 })
 export type AgentStep = z.infer<typeof AgentStepSchema>
 
+/** One plugin instance's part in a run (FLOW-SPEC 6.1). */
+export const RunStepSchema = z.object({
+  seq: num,
+  instanceId: z.string(),
+  pluginId: z.string(),
+  name: z.string(),
+  kind: z.enum(['source', 'step', 'output']),
+  status: z.enum(['ok', 'failed', 'skipped']),
+  itemsIn: num,
+  itemsOut: num,
+  llmCalls: num,
+  durationMs: num,
+  errorCode: str,
+  errorText: str,
+  note: str,
+})
+export type RunStep = z.infer<typeof RunStepSchema>
+
 export const RunDetailSchema = RunSchema.extend({
+  steps: z.array(RunStepSchema).default([]),
   sources: z.array(RunSourceSchema).nullish().transform((v) => v ?? []),
   logs: z.array(RunLogSchema).nullish().transform((v) => v ?? []),
   agents: z.array(AgentStepSchema).nullish().transform((v) => v ?? []),
@@ -249,6 +269,8 @@ export interface JobsQuery {
   decision?: Decision | ''
   minScore?: number | null
   source?: string
+  /** Drops jobs whose sources are all of this kind (e.g. "sample"); totals reflect it. */
+  excludeSource?: string
   q?: string
   page?: number
   pageSize?: number

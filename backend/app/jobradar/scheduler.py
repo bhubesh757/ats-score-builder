@@ -15,6 +15,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from .flows import Flow
 from .runner import Runner
 from .store import LockBusy, Store, utcnow
 
@@ -58,33 +59,42 @@ class Scheduler:
     def running(self) -> bool:
         return self.task is not None and not self.task.done()
 
-    def next_run_at(self) -> datetime | None:
+    def scheduled_flows(self) -> list[Flow]:
+        return [f for f in self.store.list_flows() if f.schedule.enabled]
+
+    def next_run_at(self, flow: Flow | None = None) -> datetime | None:
+        """The next slot of one flow, or the earliest across all scheduled flows."""
         if self.store.paused():
             return None
-        s = self.store.get_settings().schedule
-        return next_slot(self.now(), s.hours, s.timezone)
+        flows = [flow] if flow else self.scheduled_flows()
+        return min((next_slot(self.now(), f.schedule.hours, f.schedule.timezone) for f in flows if f.schedule.enabled),
+                   default=None)
 
-    def due_slot(self) -> datetime | None:
+    def due_slot(self, flow: Flow | None = None) -> datetime | None:
         """The slot that should run now (latest past slot within the grace time that has not run yet)."""
-        s = self.store.get_settings().schedule
+        flow = flow or self.store.get_flow("default")
+        if not flow.schedule.enabled:
+            return None
         now = self.now()
-        slot = prev_slot(now, s.hours, s.timezone)
+        slot = prev_slot(now, flow.schedule.hours, flow.schedule.timezone)
         if now - slot > MISFIRE_GRACE:
             return None
-        last = self.store.last_scheduled_started_at()
+        last = self.store.last_scheduled_started_at(flow.id)
         if last and last >= slot:
             return None
         return slot
 
     async def tick(self) -> int | None:
-        """Runs the due slot, if any. Returns the run id (also for a skipped run)."""
-        if self.store.paused() or self.due_slot() is None:
+        """Runs every due flow, one after another. Returns the last run id."""
+        if self.store.paused():
             return None
-        try:
-            return await self.runner.run_once("schedule")
-        except LockBusy:
-            log.info("scheduled run skipped: another run is active")
-            return None
+        run_id = None
+        for flow in [f for f in self.scheduled_flows() if self.due_slot(f) is not None]:
+            try:
+                run_id = await self.runner.run_once("schedule", flow.id)
+            except LockBusy:
+                log.info("scheduled run skipped: another run is active")
+        return run_id
 
     async def loop(self) -> None:
         while True:

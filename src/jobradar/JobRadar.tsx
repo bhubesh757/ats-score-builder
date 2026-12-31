@@ -6,7 +6,7 @@ import {
 import { createJobRadarClient, JobRadarError, loadToken, saveToken, type JobRadarClient } from './api'
 import {
   allowedNextStatuses, breakdownRows, canSendToApplyForge, decisionTone, DECISION_LABEL, DEFAULT_HOURS,
-  filterLogs, formatClock, formatDateTime, formatDuration, formatHours, formatList, isRunActive, jobStatusTone,
+  filterLogs, formatClock, formatDateTime, formatDuration, formatHours, formatList, isRunActive, isSampleJob, jobStatusTone,
   JOB_STATUS_LABEL, logLevelTone, nextPollMs, parseList, primaryUrl, relativeTime, runJustFinished,
   runStatusTone, RUN_STATUS_LABEL, runSummary, safeUrl, sameList, scoreTone, sourceStatusTone,
   statusErrorMessage, toggleHour, validateFilters, type Tone,
@@ -16,6 +16,7 @@ import {
   type ApplyForgeResult, type Decision, type Digest, type JobDetail, type JobStatus, type JobSummary, type LogLevel,
   type PreviewResult, type Run, type RunDetail, type Settings, type SkillGaps, type SourceHealth, type Status,
 } from './types'
+import { FlowTab } from './flow/FlowTab'
 import './jobradar.css'
 
 export interface TailorJob { title: string; company: string; url: string; jdText: string }
@@ -24,9 +25,9 @@ export interface JobRadarProps {
   notify: (msg: string, isError?: boolean) => void
 }
 
-type Tab = 'jobs' | 'runs' | 'filters' | 'schedule' | 'insights'
+type Tab = 'jobs' | 'flow' | 'runs' | 'filters' | 'schedule' | 'insights'
 const TABS: { id: Tab; label: string }[] = [
-  { id: 'jobs', label: 'Jobs' }, { id: 'runs', label: 'Runs' }, { id: 'filters', label: 'Filters' },
+  { id: 'jobs', label: 'Jobs' }, { id: 'flow', label: 'Flow' }, { id: 'runs', label: 'Runs' }, { id: 'filters', label: 'Filters' },
   { id: 'schedule', label: 'Schedule & sources' }, { id: 'insights', label: 'Insights' },
 ]
 const PAGE_SIZE = 50
@@ -102,6 +103,8 @@ export function JobRadar({ onTailor, notify: notifyProp }: JobRadarProps) {
   const [saved, setSaved] = useState<Settings | null>(null)
   const [draft, setDraft] = useState<Settings | null>(null)
   const prevStatus = useRef<Status | null>(null)
+  const [flowOpened, setFlowOpened] = useState(false)
+  const [flowDirty, setFlowDirty] = useState(false)
 
   const refreshAll = useCallback(() => { setJobsVersion((v) => v + 1); setRunsVersion((v) => v + 1) }, [])
 
@@ -187,6 +190,14 @@ export function JobRadar({ onTailor, notify: notifyProp }: JobRadarProps) {
     notify(t.trim() ? 'API token saved in this browser.' : 'API token removed from this browser.')
   }
 
+  const flowRunStarted = useCallback(() => { setRunsVersion((v) => v + 1); setPollNonce((n) => n + 1) }, [])
+  const defaultFlowSaved = useCallback(() => {
+    setSaved(null)
+    setDraft(null)
+    setJobsVersion((v) => v + 1)
+    setPollNonce((n) => n + 1)
+  }, [])
+
   const dirty = !!draft && !!saved && JSON.stringify(draft) !== JSON.stringify(saved)
   const summary = runSummary(status?.totals)
   const active = status?.activeRunId !== null && status?.activeRunId !== undefined
@@ -244,12 +255,16 @@ export function JobRadar({ onTailor, notify: notifyProp }: JobRadarProps) {
       </>}
 
       <nav className="jr-tabs" role="tablist">
-        {TABS.map((t) => <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'selected' : ''} onClick={() => setTab(t.id)}>
-          {t.label}{(t.id === 'filters' || t.id === 'schedule') && dirty ? <i className="jr-dot" title="Unsaved changes" /> : null}
+        {TABS.map((t) => <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'selected' : ''} onClick={() => { setTab(t.id); if (t.id === 'flow') setFlowOpened(true) }}>
+          {t.label}{(t.id === 'filters' || t.id === 'schedule') && dirty ? <i className="jr-dot" title="Unsaved changes" /> : null}{t.id === 'flow' && flowDirty ? <i className="jr-dot" title="Unsaved changes" /> : null}
         </button>)}
       </nav>
 
       {tab === 'jobs' && <JobsTab client={client} notify={notify} onTailor={onTailor} version={jobsVersion} onChanged={() => setJobsVersion((v) => v + 1)} thresholds={saved?.filters.thresholds} />}
+      {flowOpened && <div hidden={tab !== 'flow'}>
+        <FlowTab token={token} notify={notify} active={tab === 'flow'} activeRunId={status?.activeRunId ?? null}
+          onDirtyChange={setFlowDirty} onRunStarted={flowRunStarted} onDefaultSaved={defaultFlowSaved} />
+      </div>}
       {tab === 'runs' && <RunsTab client={client} notify={notify} version={runsVersion} activeRunId={status?.activeRunId ?? null} />}
       {tab === 'filters' && (draft ? <FiltersTab client={client} notify={notify} draft={draft} setDraft={setDraft} onSave={() => void saveSettings()} saving={busy === 'save'} dirty={dirty} /> : <p className="jr-empty">Loading settings…</p>)}
       {tab === 'schedule' && (draft ? <ScheduleTab draft={draft} setDraft={setDraft} onSave={() => void saveSettings()} saving={busy === 'save'} dirty={dirty} token={token} onToken={applyToken} /> : <p className="jr-empty">Loading settings…</p>)}
@@ -294,6 +309,7 @@ function JobsTab({ client, notify, onTailor, version, onChanged, thresholds }: {
   const [pasteUrl, setPasteUrl] = useState('')
   const [pasteText, setPasteText] = useState('')
   const [busy, setBusy] = useState('')
+  const [hideSamples, setHideSamples] = useState(false)
   const closeDrawer = useCallback(() => setSelected(null), [])
 
   useEffect(() => {
@@ -304,6 +320,7 @@ function JobsTab({ client, notify, onTailor, version, onChanged, thresholds }: {
       client.listJobs({
         decision: filters.decision, status: filters.status, minScore: Number.isFinite(min) ? min : null,
         source: filters.source, q: filters.q, page, pageSize: PAGE_SIZE,
+        excludeSource: hideSamples ? 'sample' : undefined,
       }).then((r) => {
         if (cancelled) return
         setItems(r.items)
@@ -313,7 +330,7 @@ function JobsTab({ client, notify, onTailor, version, onChanged, thresholds }: {
         .finally(() => { if (!cancelled) setLoading(false) })
     }, 250)
     return () => { cancelled = true; clearTimeout(t) }
-  }, [client, filters, page, version, notify])
+  }, [client, filters, page, version, notify, hideSamples])
 
   function setFilter<K extends keyof JobFilters>(k: K, v: JobFilters[K]) { setFilters((f) => ({ ...f, [k]: v })); setPage(1) }
 
@@ -358,6 +375,9 @@ function JobsTab({ client, notify, onTailor, version, onChanged, thresholds }: {
   }
 
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  // The server already leaves samples out (excludeSource); this also covers an older server.
+  const shown = hideSamples ? items.filter((j) => !isSampleJob(j.sources)) : items
+  const hidden = items.length - shown.length
 
   return (
     <div className="jr-jobs">
@@ -374,16 +394,17 @@ function JobsTab({ client, notify, onTailor, version, onChanged, thresholds }: {
             <option value="">All sources</option>{knownSources.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
           <input aria-label="Search" className="jr-search" placeholder="Search title, company, skills" value={filters.q} onChange={(e) => setFilter('q', e.target.value)} />
+          <label className="jr-check"><input type="checkbox" checked={hideSamples} onChange={(e) => { setHideSamples(e.target.checked); setPage(1) }} /> Hide sample jobs</label>
           <button className="jr-btn" onClick={() => void checkLinks()} disabled={busy === 'check'}><RefreshCw size={12} /> {busy === 'check' ? 'Checking…' : 'Check links'}</button>
         </div>
 
         <table className="jr-table">
           <thead><tr><th>Score</th><th>Title</th><th>Company</th><th>Source(s)</th><th>Status</th><th aria-label="Actions" /></tr></thead>
           <tbody>
-            {items.map((j) => (
+            {shown.map((j) => (
               <tr key={j.id} onClick={() => setSelected(j.id)} className={`${selected === j.id ? 'selected' : ''} ${j.closed ? 'closed' : ''}`}>
                 <td><span className={`jr-score ${scoreTone(j.score, thresholds)}`}>{Math.round(j.score)}</span></td>
-                <td><b>{j.title}</b>{j.closed && <Pill tone="muted">closed</Pill>}<small className="jr-sub">{[j.location, DECISION_LABEL[j.decision]].filter(Boolean).join(' · ')}</small></td>
+                <td><b>{j.title}</b> {isSampleJob(j.sources) && <Pill tone="warn">Sample</Pill>}{j.closed && <Pill tone="muted">closed</Pill>}<small className="jr-sub">{[j.location, DECISION_LABEL[j.decision]].filter(Boolean).join(' · ')}</small></td>
                 <td>{j.company}</td>
                 <td className="jr-dim">{j.sources.join(', ')}</td>
                 <td><Pill tone={jobStatusTone(j.status)}>{JOB_STATUS_LABEL[j.status]}</Pill></td>
@@ -393,11 +414,11 @@ function JobsTab({ client, notify, onTailor, version, onChanged, thresholds }: {
                 </td>
               </tr>
             ))}
-            {!items.length && <tr><td colSpan={6} className="jr-empty">{loading ? 'Loading jobs…' : 'No jobs match these filters.'}</td></tr>}
+            {!shown.length && <tr><td colSpan={6} className="jr-empty">{loading ? 'Loading jobs…' : hidden ? 'Only sample jobs on this page, and they are hidden.' : 'No jobs match these filters.'}</td></tr>}
           </tbody>
         </table>
         <div className="jr-pager">
-          <span className="jr-dim">{total} job{total === 1 ? '' : 's'}{loading ? ' · loading…' : ''}</span>
+          <span className="jr-dim">{total} job{total === 1 ? '' : 's'}{hidden ? ` · ${hidden} sample job${hidden === 1 ? '' : 's'} hidden on this page` : ''}{loading ? ' · loading…' : ''}</span>
           <button className="jr-icon" aria-label="Previous page" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}><ChevronLeft size={14} /></button>
           <span>{page} / {pages}</span>
           <button className="jr-icon" aria-label="Next page" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}><ChevronRight size={14} /></button>
@@ -483,7 +504,8 @@ function JobDrawer({ id, client, notify, onTailor, onClose, onChanged }: {
             <div>
               <Pill tone={decisionTone(job.decision)}>{DECISION_LABEL[job.decision]}</Pill>{' '}
               <Pill tone={jobStatusTone(job.status)}>{JOB_STATUS_LABEL[job.status]}</Pill>{' '}
-              {job.closed && <Pill tone="muted">closed</Pill>}
+              {job.closed && <Pill tone="muted">closed</Pill>}{' '}
+              {isSampleJob(job.sources) && <Pill tone="warn">Sample</Pill>}
               <p className="jr-reason">{job.decision === 'rejected' && job.rejectReason ? job.rejectReason : job.reason}</p>
               <small className="jr-dim">Posted {relativeTime(job.postedAt)} · first seen {relativeTime(job.firstSeenAt)} · last seen {relativeTime(job.lastSeenAt)}{job.minExperience !== null ? ` · ${job.minExperience}+ years asked` : ''}</small>
             </div>

@@ -38,7 +38,7 @@ export interface JobRadarOptions {
   token?: string
 }
 
-type Method = 'GET' | 'POST' | 'PUT' | 'PATCH'
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 function fallbackKind(status: number): JobRadarErrorKind {
   if (status === 401 || status === 403) return 'auth'
@@ -48,7 +48,7 @@ function fallbackKind(status: number): JobRadarErrorKind {
   return 'server'
 }
 
-async function request<T>(
+export async function request<T>(
   method: Method, path: string, schema: z.ZodType<T>, opts: JobRadarOptions, body?: unknown,
 ): Promise<T> {
   const f = opts.fetch ?? fetch
@@ -104,7 +104,7 @@ export function createJobRadarClient(opts: JobRadarOptions = {}) {
 
     listJobs: (query: JobsQuery = {}): Promise<JobList> => request('GET', `/jobs${buildQuery({
       status: query.status, decision: query.decision, minScore: query.minScore, source: query.source?.trim(),
-      q: query.q?.trim(), page: query.page, pageSize: query.pageSize,
+      excludeSource: query.excludeSource, q: query.q?.trim(), page: query.page, pageSize: query.pageSize,
     })}`, JobListSchema, opts),
     getJob: (id: string): Promise<JobDetail> => request('GET', `/jobs/${enc(id)}`, JobDetailSchema, opts),
     setJobStatus: (id: string, status: JobStatus): Promise<JobDetail> =>

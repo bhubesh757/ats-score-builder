@@ -10,6 +10,8 @@ def parse_time(v) -> datetime | None:
     if isinstance(v, (int, float)):
         return datetime.fromtimestamp(v / 1000 if v > 1e11 else v, UTC)
     s = str(v).strip()
+    if s.endswith(" UTC"):  # Recruitee
+        s = s[:-4] + "+00:00"
     try:
         dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
     except ValueError:

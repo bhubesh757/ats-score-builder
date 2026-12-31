@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -25,12 +25,29 @@ from ...llm import LLMClient, LLMError
 from ...service import analyze_jd
 from ..models import Candidate, JobRadarSettings, RawJob, Requirements
 from ..sources.base import Source, SourceError
-from ..store import Store
-from .filters import apply_filters
+from .filters import CHECK_FLAGS, apply_filters
 from .normalise import dedupe, normalise
 from .score import score_candidate
 
+if TYPE_CHECKING:
+    from ..store import Store
+
 MAX_JD_CHARS = 12_000
+BATCH = 200  # items handled between two turns of the event loop
+MAX_TRIAGE_RESERVE = 10
+
+
+async def in_batches(fn: Callable[[Any], Any], items: list[Any]) -> list[Any]:
+    """[fn(x) for x in items] in a worker thread, a batch at a time, so the API keeps answering during a run."""
+    out: list[Any] = []
+    for start in range(0, len(items), BATCH):
+        out += await asyncio.to_thread(lambda chunk: [fn(x) for x in chunk], items[start:start + BATCH])
+    return out
+
+
+def triage_reserve(max_calls: int) -> int:
+    """Model calls only triage may use: a quarter of the run's budget, at most 10."""
+    return min(MAX_TRIAGE_RESERVE, max(1, max_calls // 4)) if max_calls > 1 else 0
 
 
 @dataclass
@@ -45,9 +62,14 @@ class AgentContext:
     llm_calls: int = 0
     source_results: list[dict] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
+    flow_id: str = "default"
+    # None: scoring re-runs every rule filter. A list (a flow): only the flow's own filter steps.
+    rechecks: list[Callable[[Candidate], None]] | None = None
+    triage_reserve: int = 0  # held back from every other step until triage has run
 
-    def llm_budget_left(self) -> bool:
-        return self.llm is not None and self.llm_calls < self.settings.llm.maxCallsPerRun
+    def llm_budget_left(self, *, triage: bool = False) -> bool:
+        limit = self.settings.llm.maxCallsPerRun - (0 if triage else self.triage_reserve)
+        return self.llm is not None and self.llm_calls < limit
 
 
 class Agent:
@@ -112,20 +134,20 @@ class NormaliseAgent(Agent):
     name = "normalise"
 
     async def run(self, ctx: AgentContext, items: list[RawJob]) -> list[Candidate]:
-        out = []
+        usable = []
         for r in items:
             if not r.url.startswith(("http://", "https://")) or not r.title.strip():
                 ctx.log("warning", "normalise", "skipped an item with no title or link", source=r.source)
                 continue
-            out.append(normalise(r))
-        return out
+            usable.append(r)
+        return await in_batches(normalise, usable)
 
 
 class DedupeAgent(Agent):
     name = "dedupe"
 
     async def run(self, ctx: AgentContext, items: list[Candidate]) -> list[Candidate]:
-        out = dedupe(items)
+        out = await asyncio.to_thread(dedupe, items)
         merged = sum(1 for c in out if len(c.sources) > 1)
         self.note = f"{len(items) - len(out)} duplicates merged; {merged} jobs seen on 2+ sources"
         return out
@@ -135,8 +157,7 @@ class FilterAgent(Agent):
     name = "filter"
 
     async def run(self, ctx: AgentContext, items: list[Candidate]) -> list[Candidate]:
-        for c in items:
-            apply_filters(c, ctx.settings.filters, ctx.now)
+        await in_batches(lambda c: apply_filters(c, ctx.settings.filters, ctx.now), items)
         rejected = sum(1 for c in items if c.decision == "rejected")
         self.note = f"{rejected} rejected by rules"
         return items
@@ -151,10 +172,12 @@ class RequirementsAgent(Agent):
 
     async def run(self, ctx: AgentContext, items: list[Candidate]) -> list[Candidate]:
         llm_used = cached = fallback = 0
-        for c in items:
+        for n, c in enumerate(items):
+            if n % 20 == 0:
+                await asyncio.sleep(0)
             if c.decision == "rejected" or not c.jd_text.strip():
                 continue
-            stored = ctx.store.stored_requirements(c.id)
+            stored = ctx.store.stored_requirements(ctx.store.stored_id(c))
             if stored and stored.from_llm:
                 c.requirements, cached = stored, cached + 1
             elif ctx.llm_budget_left():
@@ -167,9 +190,9 @@ class RequirementsAgent(Agent):
                 except (LLMError, ValueError) as e:
                     kind = getattr(e, "kind", type(e).__name__)
                     ctx.log("warning", "requirements", f"model call failed ({kind}); used keyword rules")
-                    c.requirements, fallback = _rule_requirements(c), fallback + 1
+                    c.requirements, fallback = await asyncio.to_thread(_rule_requirements, c), fallback + 1
             else:
-                c.requirements, fallback = _rule_requirements(c), fallback + 1
+                c.requirements, fallback = await asyncio.to_thread(_rule_requirements, c), fallback + 1
             if c.min_experience is None and c.requirements and c.requirements.min_experience is not None:
                 c.min_experience = c.requirements.min_experience
         self.note = f"{llm_used} by model, {cached} from earlier runs, {fallback} by keyword rules"
@@ -188,10 +211,21 @@ class ScoreAgent(Agent):
 
     async def run(self, ctx: AgentContext, items: list[Candidate]) -> list[Candidate]:
         f = ctx.settings.filters
-        for c in items:
-            if c.decision != "rejected":
-                apply_filters(c, f, ctx.now)  # experience may be known now
+
+        def score(c: Candidate) -> None:
+            if c.decision != "rejected":  # experience may be known now
+                if ctx.rechecks is None:
+                    apply_filters(c, f, ctx.now)
+                else:
+                    c.review_flags = [x for x in c.review_flags if not x.startswith(CHECK_FLAGS)]
+                    for recheck in ctx.rechecks:
+                        if c.decision != "rejected":
+                            recheck(c)
             score_candidate(c, f)
+            if c.tags:
+                c.reason = ". ".join(x for x in (c.reason, *c.tags) if x)
+
+        await in_batches(score, items)
         n = {d: sum(1 for c in items if c.decision == d) for d in ("match", "review", "rejected")}
         self.note = f"{n['match']} match, {n['review']} review, {n['rejected']} rejected"
         return items
@@ -252,12 +286,13 @@ class TriageAgent(Agent):
 
     async def run(self, ctx: AgentContext, items: list[Candidate]) -> list[Candidate]:
         if not ctx.settings.llm.triageReview:
+            ctx.triage_reserve = 0
             self.status, self.note = "skipped", "turned off in settings"
             return items
         promoted = rejected = asked = 0
         review = sorted((c for c in items if c.decision == "review"), key=lambda c: -c.score)
         for c in review:
-            if not ctx.llm_budget_left():
+            if not ctx.llm_budget_left(triage=True):
                 self.note = "model call budget used up; rest left for review. "
                 break
             ctx.llm_calls += 1
@@ -280,6 +315,7 @@ class TriageAgent(Agent):
                 c.decision, c.reject_reason, rejected = "rejected", f"triage: {reason or 'not a fit'}", rejected + 1
             elif reason:
                 c.reason = f"{c.reason}. Triage: {reason}"
+        ctx.triage_reserve = 0  # later steps may use what triage did not
         self.note += f"{asked} reviewed by model: {promoted} promoted, {rejected} rejected"
         return items
 
@@ -291,9 +327,9 @@ class StoreAgent(Agent):
 
     async def run(self, ctx: AgentContext, items: list[Candidate]) -> list[Candidate]:
         new = 0
-        for c in items:
-            if ctx.store.upsert_job(c, ctx.run_id, ctx.now):
-                new += 1
+        for start in range(0, len(items), BATCH):  # one transaction per batch, off the event loop
+            new += await asyncio.to_thread(ctx.store.upsert_jobs, items[start:start + BATCH], ctx.run_id, ctx.now,
+                                           ctx.flow_id)
         ctx.counts["new_jobs"] = new
         ctx.counts["matched"] = sum(1 for c in items if c.decision == "match")
         self.note = f"{new} new, {len(items) - new} updated"

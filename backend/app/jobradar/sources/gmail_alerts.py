@@ -10,12 +10,14 @@ from __future__ import annotations
 import base64
 import email
 import email.policy
-import html as htmlmod
 import re
+from collections.abc import Callable
 from datetime import datetime
 from email.message import Message
+from email.utils import parseaddr
 
 from ..models import RawJob
+from ..pipeline.normalise import MAX_HTML, _lines, _Text
 from .base import SourceContext, SourceError
 from .util import parse_time
 
@@ -23,15 +25,55 @@ GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
 
 LI_LINK = re.compile(r"https?://(?:[a-z]+\.)?linkedin\.com/(?:comm/)?jobs/view/(\d+)", re.I)
 NK_LINK = re.compile(r"https?://(?:www\.)?naukri\.com/job-listings-([a-z0-9-]+?)-(\d{6,})", re.I)
-ANCHOR = re.compile(r"<a\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", re.I | re.S)
-TAGS = re.compile(r"<[^>]+>")
+# No real Indeed or Foundit alert has been seen yet: these two patterns are assumptions.
+IN_LINK = re.compile(r"https?://(?:[a-z]{2}\.)?indeed\.com/(?:rc/clk|viewjob|pagead/clk)\?[^\"']*\bjk=([0-9a-f]+)", re.I)
+FI_LINK = re.compile(r"https?://(?:www\.)?foundit\.in/job/[a-z0-9-]+-(\d{6,})", re.I)
+LINE_TAGS = {"p", "div", "tr", "td", "li", "span", "h0", "h1", "h2", "h3", "h4", "h5", "h6", "h7", "h8", "h9"}
 EXP = re.compile(r"(\d{1,2})\s*(?:-|to)\s*(\d{1,2})\s*Yrs?|(\d{1,2})\+?\s*Yrs?", re.I)
 
 
-def _text(fragment: str) -> list[str]:
-    t = re.sub(r"<br\s*/?>|</(?:p|div|tr|td|li|span|h\d)>", "\n", fragment, flags=re.I)
-    t = htmlmod.unescape(TAGS.sub(" ", t))
-    return [ln for ln in (" ".join(x.split()) for x in t.splitlines()) if ln]
+class _Alert(_Text):
+    """The page's text in one pass, remembering where each link's own text starts and ends."""
+
+    def __init__(self):
+        super().__init__(LINE_TAGS, bullet=" ")
+        self.links: list[list] = []  # [href, first part, end part or None while open]
+        self._open: list | None = None
+
+    def _close(self):
+        if self._open:
+            self._open[2], self._open = len(self.parts), None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self._close()
+            if href := dict(attrs).get("href"):
+                self._open = [href, len(self.parts), None]
+                self.links.append(self._open)
+        super().handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        super().handle_endtag(tag)
+        if tag == "a":
+            self._close()
+
+
+def _links(body_html: str) -> list[tuple[str, str, list[str]]]:
+    """(href, link text, lines up to the next link) for every closed link."""
+    page = _Alert()
+    try:
+        page.feed(body_html[:MAX_HTML])
+        page.close()
+    except (AssertionError, ValueError):  # badly broken markup: keep what was read
+        pass
+
+    def lines(start: int, end: int) -> list[str]:
+        return _lines("".join(page.parts[start:end])).splitlines()
+
+    closed = [x for x in page.links if x[2] is not None]
+    ends = [x[1] for x in closed[1:]] + [len(page.parts)]
+    return [(href, " ".join(lines(start, end)), lines(end, nxt))
+            for (href, start, end), nxt in zip(closed, ends[:len(closed)], strict=True)]
 
 
 def _split_company_location(lines: list[str]) -> tuple[str, str]:
@@ -46,18 +88,15 @@ def _split_company_location(lines: list[str]) -> tuple[str, str]:
 
 
 def parse_linkedin_alert(body_html: str, received: datetime | None = None) -> list[RawJob]:
-    anchors = list(ANCHOR.finditer(body_html))
     seen: dict[str, RawJob] = {}
-    for i, m in enumerate(anchors):
-        lm = LI_LINK.search(m.group(1))
+    for href, title, following in _links(body_html):
+        lm = LI_LINK.search(href)
         if not lm:
             continue
         job_id = lm.group(1)
-        title = " ".join(_text(m.group(2)))
         if not title or title.lower() in ("view job", "apply", "see all jobs") or job_id in seen:
             continue
-        end = anchors[i + 1].start() if i + 1 < len(anchors) else len(body_html)
-        after = [ln for ln in _text(body_html[m.end():end]) if ln.lower() not in ("easy apply", "actively recruiting")]
+        after = [ln for ln in following if ln.lower() not in ("easy apply", "actively recruiting")]
         company, location = _split_company_location(after)
         seen[job_id] = RawJob(source="linkedin_alert", url=f"https://www.linkedin.com/jobs/view/{job_id}/", title=title,
                               company=company, location=location, posted_at=received, external_id=job_id)
@@ -65,18 +104,15 @@ def parse_linkedin_alert(body_html: str, received: datetime | None = None) -> li
 
 
 def parse_naukri_alert(body_html: str, received: datetime | None = None) -> list[RawJob]:
-    anchors = list(ANCHOR.finditer(body_html))
     seen: dict[str, RawJob] = {}
-    for i, m in enumerate(anchors):
-        nm = NK_LINK.search(m.group(1))
+    for href, title, following in _links(body_html):
+        nm = NK_LINK.search(href)
         if not nm:
             continue
         job_id = nm.group(2)
-        title = " ".join(_text(m.group(2)))
         if not title or title.lower() in ("apply", "view job", "view all jobs") or job_id in seen:
             continue
-        end = anchors[i + 1].start() if i + 1 < len(anchors) else len(body_html)
-        after = _text(body_html[m.end():end])
+        after = following
         company = after[0] if after else ""
         exp, location = "", ""
         for ln in after[1:4]:
@@ -91,6 +127,45 @@ def parse_naukri_alert(body_html: str, received: datetime | None = None) -> list
     return list(seen.values())
 
 
+def _parse_simple_alert(body_html: str, pattern: re.Pattern, source: str, url_of, received: datetime | None) -> list[RawJob]:
+    """Indeed / Foundit: the anchor text is the title, the next line the company, then the location."""
+    seen: dict[str, RawJob] = {}
+    for href, title, following in _links(body_html):
+        found = pattern.search(href)
+        if not found:
+            continue
+        job_id = found.group(1)
+        if not title or title.lower() in ("apply", "apply now", "view job", "view all jobs", "see all jobs") \
+                or job_id in seen:
+            continue
+        company, location = _split_company_location(following)
+        seen[job_id] = RawJob(source=source, url=url_of(found), title=title, company=company, location=location,
+                              posted_at=received, external_id=job_id)
+    return list(seen.values())
+
+
+def parse_indeed_alert(body_html: str, received: datetime | None = None) -> list[RawJob]:
+    return _parse_simple_alert(body_html, IN_LINK, "indeed_alert",
+                               lambda m: f"https://in.indeed.com/viewjob?jk={m.group(1)}", received)
+
+
+def parse_foundit_alert(body_html: str, received: datetime | None = None) -> list[RawJob]:
+    return _parse_simple_alert(body_html, FI_LINK, "foundit_alert", lambda m: m.group(0), received)
+
+
+PROVIDERS = {
+    "linkedin": ("linkedin.com", parse_linkedin_alert,
+                 "jobalerts-noreply@linkedin.com OR jobs-noreply@linkedin.com"),
+    "naukri": ("naukri.com", parse_naukri_alert, "naukrialerts@naukri.com OR info@naukri.com"),
+    "indeed": ("indeed.com", parse_indeed_alert, "indeed.com"),
+    "foundit": ("foundit.in", parse_foundit_alert, "foundit.in"),
+}
+
+
+def default_query(providers: list[str]) -> str:
+    return f"from:({' OR '.join(PROVIDERS[p][2] for p in providers)})"
+
+
 def _html_of(msg: Message) -> str:
     for part in msg.walk() if msg.is_multipart() else [msg]:
         if part.get_content_type() == "text/html":
@@ -99,24 +174,30 @@ def _html_of(msg: Message) -> str:
     return ""
 
 
-def parse_alert_email(raw: bytes) -> list[RawJob]:
+def sender_provider(msg: Message) -> str | None:
+    """The provider whose domain (or a subdomain of it) the From address is on."""
+    domain = parseaddr(str(msg.get("From") or ""))[1].lower().rpartition("@")[2]
+    return next((p for p, (d, *_) in PROVIDERS.items() if domain == d or domain.endswith("." + d)), None)
+
+
+def parse_alert_email(raw: bytes, providers: list[str] | None = None,
+                      warn: Callable[[str], None] | None = None) -> list[RawJob]:
     """Parse one alert email (RFC 822 bytes). Unknown senders return []."""
     msg = email.message_from_bytes(raw, policy=email.policy.compat32)
-    sender = (msg.get("From") or "").lower()
-    received = parse_time(msg.get("Date"))
-    body = _html_of(msg)
-    if "linkedin.com" in sender:
-        return parse_linkedin_alert(body, received)
-    if "naukri.com" in sender:
-        return parse_naukri_alert(body, received)
-    return []
+    provider = sender_provider(msg)
+    if provider is None or (providers is not None and provider not in providers):
+        return []
+    jobs = PROVIDERS[provider][1](_html_of(msg), parse_time(msg.get("Date")))
+    if not jobs and warn:
+        warn(f"{provider} alert not understood")
+    return jobs
 
 
 class GmailAlertsSource:
     name = "gmail"
 
-    def __init__(self, query: str, ctx: SourceContext, max_messages: int = 30):
-        self.query, self.ctx, self.max_messages = query, ctx, max_messages
+    def __init__(self, query: str, ctx: SourceContext, max_messages: int = 30, providers: list[str] | None = None):
+        self.query, self.ctx, self.max_messages, self.providers = query, ctx, max_messages, providers
 
     async def fetch(self, since: datetime) -> list[RawJob]:
         token = self.ctx.secrets.get("GMAIL_ACCESS_TOKEN")
@@ -130,7 +211,7 @@ class GmailAlertsSource:
             try:
                 data = await self.ctx.get_json(f"{GMAIL}/{ref['id']}", params={"format": "raw"}, headers=headers)
                 raw = base64.urlsafe_b64decode(data["raw"] + "=" * (-len(data["raw"]) % 4))
-                out += parse_alert_email(raw)
+                out += parse_alert_email(raw, self.providers, self.ctx.warn)
             except SourceError as e:
                 if e.code in ("rate_limited", "auth"):
                     raise

@@ -12,7 +12,9 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from .flows import Flow, default_flow, patch_flow, settings_from_flow
 from .models import Candidate, JobRadarSettings, Requirements
+from .pipeline.normalise import job_id as dedupe_id
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -48,8 +50,30 @@ CREATE TABLE IF NOT EXISTS job_links (job_id TEXT NOT NULL, source TEXT NOT NULL
 CREATE INDEX IF NOT EXISTS ix_link_job ON job_links(job_id);
 CREATE TABLE IF NOT EXISTS job_events (job_id TEXT NOT NULL, from_status TEXT, to_status TEXT, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS http_cache (key TEXT PRIMARY KEY, at TEXT NOT NULL, body BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS flows (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, definition TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS custom_plugins (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, template TEXT NOT NULL, definition TEXT NOT NULL,
+  secrets_enc TEXT NOT NULL DEFAULT '{}', version INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plugin_secrets (plugin_id TEXT NOT NULL, name TEXT NOT NULL, enc TEXT NOT NULL,
+  PRIMARY KEY (plugin_id, name));
+CREATE TABLE IF NOT EXISTS run_steps (
+  run_id INTEGER NOT NULL, seq INTEGER NOT NULL, instance_id TEXT NOT NULL, plugin_id TEXT NOT NULL, kind TEXT NOT NULL,
+  status TEXT NOT NULL, items_in INTEGER DEFAULT 0, items_out INTEGER DEFAULT 0, llm_calls INTEGER DEFAULT 0,
+  duration_ms INTEGER DEFAULT 0, error_code TEXT DEFAULT '', error_text TEXT DEFAULT '', note TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_step_run ON run_steps(run_id);
+CREATE TABLE IF NOT EXISTS ai_cache (key TEXT PRIMARY KEY, at TEXT NOT NULL, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS deliveries (flow_id TEXT NOT NULL, instance_id TEXT NOT NULL, job_id TEXT NOT NULL,
+  at TEXT NOT NULL, PRIMARY KEY (flow_id, instance_id, job_id));
 CREATE TABLE IF NOT EXISTS run_lock (id INTEGER PRIMARY KEY CHECK (id = 1), run_id INTEGER, at TEXT NOT NULL);
 """
+
+# Added to older databases at startup; the defaults keep old rows (and a rollback) working.
+NEW_COLUMNS = (("runs", "flow_id", "TEXT DEFAULT 'default'"), ("jobs", "flow_id", "TEXT DEFAULT 'default'"))
 
 FINISHED = ("success", "partial", "failed", "interrupted", "skipped")
 
@@ -81,6 +105,12 @@ class Store:
         self.lock = threading.RLock()
         with self.lock:
             self.conn.executescript(SCHEMA)
+            for table, column, spec in NEW_COLUMNS:
+                if column not in {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
+            if not self.conn.execute("SELECT 1 FROM flows LIMIT 1").fetchone():
+                legacy = JobRadarSettings.model_validate(self.get_kv("settings", {}))
+                self.save_flow(default_flow(legacy))
 
     def close(self) -> None:
         self.conn.close()
@@ -103,12 +133,117 @@ class Store:
         self._x("INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 (key, json.dumps(value)))
 
+    # ---------- response cache ----------
+    def cache_get(self, key: str, ttl: int) -> bytes | None:
+        rows = self._q("SELECT at, body FROM http_cache WHERE key=?", (key,))
+        if not rows or (utcnow() - parse_dt(rows[0]["at"])).total_seconds() > ttl:
+            return None
+        return rows[0]["body"]
+
+    def cache_put(self, key: str, body: bytes) -> None:
+        self._x("DELETE FROM http_cache WHERE at < ?", (iso(utcnow() - timedelta(days=7)),))
+        self._x("INSERT OR REPLACE INTO http_cache VALUES(?,?,?)", (key, iso(utcnow()), body))
+
+    # ---------- settings: a view of the default flow ----------
     def get_settings(self) -> JobRadarSettings:
-        return JobRadarSettings.model_validate(self.get_kv("settings", {}))
+        return settings_from_flow(self.get_flow("default"))
 
     def save_settings(self, s: JobRadarSettings) -> JobRadarSettings:
-        self.set_kv("settings", s.model_dump())
+        with self.lock:
+            self.save_flow(patch_flow(self.get_flow("default"), s))
         return s
+
+    # ---------- flows ----------
+    def _flow(self, r: sqlite3.Row) -> Flow:
+        return Flow.model_validate({**json.loads(r["definition"]), "id": r["id"], "name": r["name"],
+                                    "isDefault": r["id"] == "default", "createdAt": r["created_at"],
+                                    "updatedAt": r["updated_at"]})
+
+    def list_flows(self) -> list[Flow]:
+        return [self._flow(r) for r in self._q("SELECT * FROM flows ORDER BY rowid")]
+
+    def get_flow(self, flow_id: str) -> Flow | None:
+        rows = self._q("SELECT * FROM flows WHERE id=?", (flow_id,))
+        return self._flow(rows[0]) if rows else None
+
+    def save_flow(self, flow: Flow) -> Flow:
+        now = iso(utcnow())
+        body = flow.model_dump(include={"instances", "schedule", "llm"})
+        self._x("INSERT INTO flows VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, "
+                "definition=excluded.definition, updated_at=excluded.updated_at",
+                (flow.id, flow.name, json.dumps(body), now, now))
+        return self.get_flow(flow.id)
+
+    def delete_flow(self, flow_id: str) -> None:
+        self._x("DELETE FROM flows WHERE id=?", (flow_id,))
+        self._x("DELETE FROM deliveries WHERE flow_id=?", (flow_id,))
+
+    # ---------- custom plugins and secrets ----------
+    def _custom(self, r: sqlite3.Row) -> dict:
+        d = dict(r)
+        d["definition"] = json.loads(d["definition"])
+        d["secrets_enc"] = json.loads(d["secrets_enc"] or "{}")
+        return d
+
+    def list_custom_plugins(self) -> list[dict]:
+        return [self._custom(r) for r in self._q("SELECT * FROM custom_plugins ORDER BY rowid")]
+
+    def get_custom_plugin(self, plugin_id: str) -> dict | None:
+        rows = self._q("SELECT * FROM custom_plugins WHERE id=?", (plugin_id,))
+        return self._custom(rows[0]) if rows else None
+
+    def save_custom_plugin(self, plugin_id: str, name: str, kind: str, template: str, definition: dict) -> dict:
+        """Inserts, or updates with version + 1. Secrets are kept (see set_secret_tokens)."""
+        now = iso(utcnow())
+        self._x("INSERT INTO custom_plugins VALUES(?,?,?,?,?,'{}',1,?,?) ON CONFLICT(id) DO UPDATE SET "
+                "name=excluded.name, kind=excluded.kind, definition=excluded.definition, "
+                "version=custom_plugins.version+1, updated_at=excluded.updated_at",
+                (plugin_id, name, kind, template, json.dumps(definition), now, now))
+        return self.get_custom_plugin(plugin_id)
+
+    def delete_custom_plugin(self, plugin_id: str) -> None:
+        self._x("DELETE FROM custom_plugins WHERE id=?", (plugin_id,))
+
+    def secret_tokens(self, plugin_id: str) -> dict[str, str]:
+        """Encrypted values by name."""
+        if plugin_id.startswith("custom."):
+            row = self.get_custom_plugin(plugin_id)
+            return row["secrets_enc"] if row else {}
+        rows = self._q("SELECT name, enc FROM plugin_secrets WHERE plugin_id=?", (plugin_id,))
+        return {r["name"]: r["enc"] for r in rows}
+
+    def set_secret_tokens(self, plugin_id: str, tokens: dict[str, str]) -> None:
+        with self.lock:
+            if plugin_id.startswith("custom."):
+                self._x("UPDATE custom_plugins SET secrets_enc=? WHERE id=?", (json.dumps(tokens), plugin_id))
+                return
+            self._x("DELETE FROM plugin_secrets WHERE plugin_id=?", (plugin_id,))
+            for name, enc in tokens.items():
+                self._x("INSERT INTO plugin_secrets VALUES(?,?,?)", (plugin_id, name, enc))
+
+    # ---------- AI answers and webhook deliveries ----------
+    def ai_get(self, key: str) -> Any:
+        rows = self._q("SELECT value FROM ai_cache WHERE key=?", (key,))
+        return json.loads(rows[0]["value"]) if rows else None
+
+    def ai_put(self, key: str, value: Any) -> None:
+        self._x("INSERT OR REPLACE INTO ai_cache VALUES(?,?,?)", (key, iso(utcnow()), json.dumps(value)))
+
+    def delivered(self, flow_id: str, instance_id: str, job_id: str) -> bool:
+        return bool(self._q("SELECT 1 FROM deliveries WHERE flow_id=? AND instance_id=? AND job_id=?",
+                            (flow_id, instance_id, job_id)))
+
+    def add_delivery(self, flow_id: str, instance_id: str, job_id: str) -> None:
+        self._x("INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?)", (flow_id, instance_id, job_id, iso(utcnow())))
+
+    def add_run_step(self, run_id: int, seq: int, step: dict) -> None:
+        self._x("INSERT INTO run_steps VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (run_id, seq, step["instanceId"], step["pluginId"], step["kind"], step["status"], step["itemsIn"],
+                 step["itemsOut"], step["llmCalls"], step["durationMs"], step["errorCode"],
+                 step["errorText"][:500], step["note"][:300]))
+
+    def run_steps(self, run_id: int) -> list[dict]:
+        return [dict(r) for r in self._q("SELECT * FROM run_steps WHERE run_id=? ORDER BY seq", (run_id,))]
 
     def paused(self) -> bool:
         return bool(self.get_kv("paused", False))
@@ -117,8 +252,10 @@ class Store:
         self.set_kv("paused", bool(value))
 
     # ---------- runs and the run lock ----------
-    def create_run(self, trigger: str, status: str = "queued", now: datetime | None = None) -> int:
-        cur = self._x("INSERT INTO runs(trigger,status,started_at) VALUES(?,?,?)", (trigger, status, iso(now or utcnow())))
+    def create_run(self, trigger: str, status: str = "queued", now: datetime | None = None,
+                   flow_id: str = "default") -> int:
+        cur = self._x("INSERT INTO runs(trigger,status,started_at,flow_id) VALUES(?,?,?,?)",
+                      (trigger, status, iso(now or utcnow()), flow_id))
         return int(cur.lastrowid)
 
     def take_lock(self, run_id: int, now: datetime | None = None) -> None:
@@ -152,9 +289,11 @@ class Store:
         rows = self._q("SELECT * FROM runs WHERE id=?", (run_id,))
         return dict(rows[0]) if rows else None
 
-    def list_runs(self, page: int = 1, page_size: int = 20) -> tuple[list[dict], int]:
-        total = self._q("SELECT COUNT(*) c FROM runs")[0]["c"]
-        rows = self._q("SELECT * FROM runs ORDER BY id DESC LIMIT ? OFFSET ?", (page_size, (page - 1) * page_size))
+    def list_runs(self, page: int = 1, page_size: int = 20, flow_id: str | None = None) -> tuple[list[dict], int]:
+        where, args = ("WHERE flow_id=?", (flow_id,)) if flow_id else ("", ())
+        total = self._q(f"SELECT COUNT(*) c FROM runs {where}", args)[0]["c"]
+        rows = self._q(f"SELECT * FROM runs {where} ORDER BY id DESC LIMIT ? OFFSET ?",
+                       (*args, page_size, (page - 1) * page_size))
         return [dict(r) for r in rows], int(total)
 
     def run_totals(self) -> dict[str, int]:
@@ -162,22 +301,29 @@ class Store:
         by = {r["status"]: int(r["c"]) for r in rows}
         return {"runs": sum(by.values()), **{k: by.get(k, 0) for k in ("success", "partial", "failed", "interrupted", "skipped")}}
 
-    def last_run(self) -> dict | None:
-        rows = self._q("SELECT * FROM runs WHERE status != 'skipped' ORDER BY id DESC LIMIT 1")
+    def _latest(self, where: str, flow_id: str | None) -> dict | None:
+        args: tuple = ()
+        if flow_id:
+            where, args = f"{where} AND flow_id=?", (flow_id,)
+        rows = self._q(f"SELECT * FROM runs WHERE {where} ORDER BY id DESC LIMIT 1", args)
         return dict(rows[0]) if rows else None
 
-    def last_success_at(self) -> datetime | None:
-        rows = self._q("SELECT started_at FROM runs WHERE status IN ('success','partial') ORDER BY id DESC LIMIT 1")
-        return parse_dt(rows[0]["started_at"]) if rows else None
+    def last_run(self, flow_id: str | None = None) -> dict | None:
+        return self._latest("status != 'skipped'", flow_id)
 
-    def last_scheduled_started_at(self) -> datetime | None:
-        rows = self._q("SELECT started_at FROM runs WHERE trigger='schedule' ORDER BY id DESC LIMIT 1")
-        return parse_dt(rows[0]["started_at"]) if rows else None
+    def last_success_at(self, flow_id: str | None = None) -> datetime | None:
+        row = self._latest("status IN ('success','partial')", flow_id)
+        return parse_dt(row["started_at"]) if row else None
+
+    def last_scheduled_started_at(self, flow_id: str | None = None) -> datetime | None:
+        row = self._latest("trigger='schedule'", flow_id)
+        return parse_dt(row["started_at"]) if row else None
 
     def add_run_source(self, run_id: int, source: str, status: str, fetched: int, duration_ms: int,
                        error_code: str = "", error_text: str = "") -> None:
-        self._x("INSERT INTO run_sources VALUES(?,?,?,?,?,?,?)",
-                (run_id, source, status, fetched, duration_ms, error_code, error_text[:500]))
+        # Exactly seven columns: an older build inserts positionally, so a rollback must find the same table.
+        self._x("INSERT INTO run_sources(run_id,source,status,fetched,duration_ms,error_code,error_text) "
+                "VALUES(?,?,?,?,?,?,?)", (run_id, source, status, fetched, duration_ms, error_code, error_text[:500]))
 
     def run_sources(self, run_id: int) -> list[dict]:
         return [dict(r) for r in self._q("SELECT * FROM run_sources WHERE run_id=? ORDER BY rowid", (run_id,))]
@@ -224,29 +370,87 @@ class Store:
         rows = self._q("SELECT requirements FROM jobs WHERE id=?", (job_id,))
         return Requirements.from_dict(json.loads(rows[0]["requirements"])) if rows and rows[0]["requirements"] else None
 
-    def upsert_job(self, c: Candidate, run_id: int | None, now: datetime | None = None) -> bool:
-        """Insert or refresh a job. Returns True when the job is new. Never touches a status you set."""
+    def upsert_job(self, c: Candidate, run_id: int | None, now: datetime | None = None,
+                   flow_id: str = "default") -> bool:
+        """Insert or refresh a job. Returns True when the job is new. Never touches a status you set.
+
+        A job first stored by another flow only gets new links and a new last_seen_at: that flow keeps scoring it."""
+        return self.upsert_jobs([c], run_id, now, flow_id) == 1
+
+    def upsert_jobs(self, cands: list[Candidate], run_id: int | None, now: datetime | None = None,
+                    flow_id: str = "default") -> int:
+        """upsert_job for many, in one transaction. Returns how many are new."""
         now_s = iso(now or utcnow())
-        fields = dict(
-            company=c.company, title=c.title, location=c.location, posted_at=iso(c.posted_at), jd_text=c.jd_text,
-            score=c.score, decision=c.decision, reject_reason=c.reject_reason, reason=c.reason,
-            requirements=json.dumps(c.requirements.to_dict()) if c.requirements else None,
-            breakdown=json.dumps(c.breakdown), matched=json.dumps(c.matched), missing=json.dumps(c.missing),
-            min_experience=c.min_experience, salary=c.salary,
-        )
         with self.lock:
-            new = not self.job_exists(c.id)
-            if new:
-                cols = ["id", *fields, "status", "first_run_id", "first_seen_at", "last_seen_at"]
-                vals = [c.id, *fields.values(), "new", run_id, now_s, now_s]
-                self.conn.execute(f"INSERT INTO jobs({','.join(cols)}) VALUES({','.join('?' * len(cols))})", vals)
-                self.conn.execute("INSERT INTO job_events VALUES(?,?,?,?)", (c.id, None, "new", now_s))
-            else:
-                sets = ", ".join(f"{k}=?" for k in fields)
-                self.conn.execute(f"UPDATE jobs SET {sets}, last_seen_at=? WHERE id=?", (*fields.values(), now_s, c.id))
-            for source, url in c.links:
-                self.conn.execute("INSERT OR IGNORE INTO job_links VALUES(?,?,?)", (c.id, source, url))
+            self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                new = self._upsert(cands, run_id, now_s, flow_id)
+                self.conn.execute("COMMIT")
+            except BaseException:
+                self.conn.execute("ROLLBACK")
+                raise
         return new
+
+    def _upsert(self, cands: list[Candidate], run_id: int | None, now_s: str, flow_id: str) -> int:
+        """Inside upsert_jobs' transaction."""
+        ids = [c.id for c in cands]
+        owners = {r["id"]: r["flow_id"] for r in self.conn.execute(
+            f"SELECT id, flow_id FROM jobs WHERE id IN ({','.join('?' * len(ids))})", ids)}
+        inserts, seen, updates, events, links, moved = [], [], [], [], [], []
+        columns: list[str] = []
+        for c in cands:
+            if c.id not in owners:
+                self._adopt_remote(c, owners, moved)
+            fields = dict(
+                company=c.company, title=c.title, location=c.location, posted_at=iso(c.posted_at), jd_text=c.jd_text,
+                score=c.score, decision=c.decision, reject_reason=c.reject_reason, reason=c.reason,
+                requirements=json.dumps(c.requirements.to_dict()) if c.requirements else None,
+                breakdown=json.dumps(c.breakdown), matched=json.dumps(c.matched), missing=json.dumps(c.missing),
+                min_experience=c.min_experience, salary=c.salary,
+            )
+            columns = list(fields)
+            if c.id not in owners:
+                owners[c.id] = flow_id
+                inserts.append((c.id, *fields.values(), "new", run_id, now_s, now_s, flow_id))
+                events.append((c.id, None, "new", now_s))
+            elif owners[c.id] != flow_id:
+                seen.append((now_s, c.id))
+            else:
+                updates.append((*fields.values(), now_s, c.id))
+            links += [(c.id, source, url) for source, url in c.links]
+        cols = ["id", *columns, "status", "first_run_id", "first_seen_at", "last_seen_at", "flow_id"]
+        self.conn.executemany(f"INSERT INTO jobs({','.join(cols)}) VALUES({','.join('?' * len(cols))})", inserts)
+        self.conn.executemany("UPDATE jobs SET last_seen_at=? WHERE id=?", seen)
+        sets = ", ".join(f"{k}=?" for k in columns)
+        self.conn.executemany(f"UPDATE jobs SET {sets}, last_seen_at=? WHERE id=?", updates)
+        self.conn.executemany("INSERT INTO job_events VALUES(?,?,?,?)", events)
+        self.conn.executemany("UPDATE job_links SET job_id=? WHERE job_id=? AND url=?", moved)
+        self.conn.executemany("INSERT OR IGNORE INTO job_links VALUES(?,?,?)", links)
+        return len(inserts)
+
+    def _adopt_remote(self, c: Candidate, owners: dict[str, str], moved: list[tuple[str, str, str]]) -> None:
+        """Remote jobs used to share one id whatever their country. The job already stored under that id keeps it
+        (and so its status); a job for another country takes its own links with it."""
+        old, row = self._merged_remote(c)
+        if row is None:
+            return
+        if dedupe_id(row["company"], row["title"], row["location"]) == c.id:
+            c.id, owners[old] = old, row["flow_id"]
+        else:
+            moved += [(c.id, old, url) for _, url in c.links]
+
+    def _merged_remote(self, c: Candidate) -> tuple[str, sqlite3.Row | None]:
+        """The row stored under the country-less remote id of this job, if there is one."""
+        old = dedupe_id(c.company, c.title, "Remote")
+        rows = [] if old == c.id else self._q("SELECT company, title, location, flow_id FROM jobs WHERE id=?", (old,))
+        return old, rows[0] if rows else None
+
+    def stored_id(self, c: Candidate) -> str:
+        """The id this job is stored under, before upsert_jobs has had the chance to set it."""
+        if "remote" not in c.location.lower() or self.job_exists(c.id):
+            return c.id
+        old, row = self._merged_remote(c)
+        return old if row and dedupe_id(row["company"], row["title"], row["location"]) == c.id else c.id
 
     def _job_row(self, r: sqlite3.Row) -> dict:
         d = dict(r)
@@ -262,7 +466,7 @@ class Store:
 
     def list_jobs(self, *, status: str | None = None, decision: str | None = None, min_score: int | None = None,
                   source: str | None = None, q: str | None = None, page: int = 1, page_size: int = 50,
-                  ) -> tuple[list[dict], int]:
+                  exclude_source: str | None = None) -> tuple[list[dict], int]:
         where, args = ["1=1"], []
         if status:
             where.append("status=?"); args.append(status)
@@ -272,6 +476,12 @@ class Store:
             where.append("score>=?"); args.append(min_score)
         if source:
             where.append("id IN (SELECT job_id FROM job_links WHERE source=?)"); args.append(source)
+        if exclude_source:  # drop a job only when every one of its links is from that source
+            theirs = "(source=? OR substr(source,1,?)=?)"  # "sample" also covers "sample:greenhouse"
+            match = [exclude_source, len(exclude_source) + 1, f"{exclude_source}:"]
+            where.append(f"NOT (id IN (SELECT job_id FROM job_links WHERE {theirs}) "
+                         f"AND id NOT IN (SELECT job_id FROM job_links WHERE NOT {theirs}))")
+            args += match * 2
         if q:
             where.append("(title LIKE ? OR company LIKE ? OR location LIKE ?)"); args += [f"%{q}%"] * 3
         w = " AND ".join(where)
@@ -279,6 +489,10 @@ class Store:
         rows = self._q(f"SELECT * FROM jobs WHERE {w} ORDER BY score DESC, last_seen_at DESC LIMIT ? OFFSET ?",
                        [*args, page_size, (page - 1) * page_size])
         return [self._job_row(r) for r in rows], int(total)
+
+    def recent_jobs(self, limit: int = 20) -> list[dict]:
+        rows = self._q("SELECT * FROM jobs ORDER BY last_seen_at DESC, rowid DESC LIMIT ?", (limit,))
+        return [self._job_row(r) for r in rows]
 
     def all_jobs(self) -> list[dict]:
         return [self._job_row(r) for r in self._q("SELECT * FROM jobs")]

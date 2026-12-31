@@ -81,6 +81,7 @@ class Candidate:
     missing: list[str] = field(default_factory=list)
     reason: str = ""
     review_flags: list[str] = field(default_factory=list)  # why it can't be a "match" yet (unknown age, ...)
+    tags: list[str] = field(default_factory=list)  # labels from custom steps, shown in the reason
 
     @property
     def sources(self) -> list[str]:

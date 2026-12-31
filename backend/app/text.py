@@ -1,5 +1,6 @@
 """Ports of src/score/stem.ts, src/score/keywords.ts and src/lib/resumeText.ts (needed by the guard)."""
 import re
+from functools import lru_cache
 
 from .schemas import Resume
 
@@ -9,6 +10,7 @@ _SUFFIXES = [
 ]
 
 
+@lru_cache(maxsize=100_000)
 def stem(word: str) -> str:
     w = word.lower()
     if len(w) <= 3 or re.search(r"[+#\d]", w):
@@ -30,22 +32,38 @@ def tokenize(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+(?:\+\+|#|\+)?", text.lower())
 
 
-def _contains_sequence(hay: list[str], needle: list[str]) -> bool:
-    if not needle or len(needle) > len(hay):
-        return False
-    n = len(needle)
-    return any(hay[i : i + n] == needle for i in range(len(hay) - n + 1))
+def _joined(tokens) -> str:
+    """Tokens hold no spaces, so a substring of this is a contiguous run of whole tokens."""
+    return f" {' '.join(tokens)} "
+
+
+@lru_cache(maxsize=4096)
+def _needle(term: str) -> tuple[str, str] | None:
+    t = tokenize(term)
+    return (_joined(t), _joined(stem(x) for x in t)) if t else None
+
+
+@lru_cache(maxsize=512)
+def _haystack(text: str) -> tuple[str, str]:
+    """A text is usually asked about many terms in a row, so it is tokenised once."""
+    raw = tokenize(text)
+    return _joined(raw), _joined(map(stem, raw))
+
+
+def first_keyword(text: str, terms: list[str]) -> str | None:
+    """The first term found in the text (exact or stemmed contiguous phrase). The text is read once, however many
+    terms there are."""
+    exact, stemmed = _haystack(text)
+    for term in terms:
+        n = _needle(term)
+        if n and (n[0] in exact or n[1] in stemmed):
+            return term
+    return None
 
 
 def match_keyword(text: str, term: str, synonyms: list[str] | None = None) -> bool:
     """Case-insensitive exact or stemmed contiguous-phrase match of the term or any synonym."""
-    raw = tokenize(text)
-    stemmed = [stem(t) for t in raw]
-    for cand in [term, *(synonyms or [])]:
-        t = tokenize(cand)
-        if t and (_contains_sequence(raw, t) or _contains_sequence(stemmed, [stem(x) for x in t])):
-            return True
-    return False
+    return first_keyword(text, [term, *(synonyms or [])]) is not None
 
 
 def resume_to_text(r: Resume) -> str:

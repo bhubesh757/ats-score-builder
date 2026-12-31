@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
@@ -16,6 +17,7 @@ from .applyforge import ApplyForgeClient, ApplyForgeError
 from .insights import alerts, check_links, digest, mark_digest_sent, preview, rescore_all, skill_gaps, source_health
 from .models import TRANSITIONS, Filters, JobRadarSettings, JobStatus
 from .paste import PasteError, fetch_pasted
+from .plugins import registry
 from .pipeline.agents import (
     AgentContext, FilterAgent, NormaliseAgent, RequirementsAgent, ScoreAgent, StoreAgent, run_workflow,
 )
@@ -24,7 +26,35 @@ from .scheduler import Scheduler
 from .sources.base import SourceContext
 from .store import LockBusy, Store
 
-router = APIRouter(prefix="/api/jobradar")
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(url: str) -> tuple[str, str, int | None] | None:
+    try:
+        parts = urlsplit(url)
+        return parts.scheme, parts.hostname or "", parts.port or DEFAULT_PORTS.get(parts.scheme)
+    except ValueError:
+        return None
+
+
+def same_site_only(request: Request) -> None:
+    """A page on another site can send a simple POST without asking first (CORS only hides the answer), so a
+    change is refused when the browser names a foreign Origin. No Origin header (curl, scripts) is allowed."""
+    origin = request.headers.get("origin")
+    if request.method not in UNSAFE_METHODS or origin is None:
+        return
+    allowed = request.app.state.settings.CORS_ORIGINS
+    if "*" in allowed or origin in (o.rstrip("/") for o in allowed):
+        return
+    # The app's own pages: a TLS proxy (tailscale serve) talks plain HTTP to us and names the scheme it was asked with.
+    scheme = request.headers.get("x-forwarded-proto", "").split(",")[0].strip() or request.url.scheme
+    own = _origin(f"{scheme}://{request.headers.get('host', '')}")
+    if own is None or _origin(origin) != own:
+        raise ApiError("auth", "This request came from another website and was refused.", 403)
+
+
+router = APIRouter(prefix="/api/jobradar", dependencies=[Depends(same_site_only)])
 
 
 class JobRadarState:
@@ -56,7 +86,8 @@ def run_out(r: dict | None) -> dict | None:
     start, end = parse_dt(r["started_at"]), parse_dt(r["finished_at"])
     return {"id": r["id"], "trigger": r["trigger"], "status": r["status"], "startedAt": r["started_at"],
             "finishedAt": r["finished_at"], "durationMs": int((end - start).total_seconds() * 1000) if start and end else None,
-            "fetched": r["fetched"], "newJobs": r["new_jobs"], "matched": r["matched"], "error": r["error"] or ""}
+            "fetched": r["fetched"], "newJobs": r["new_jobs"], "matched": r["matched"], "error": r["error"] or "",
+            "flowId": r["flow_id"] or "default"}
 
 
 def job_summary(j: dict) -> dict:
@@ -122,8 +153,9 @@ async def pause(body: PauseReq, request: Request, st: JobRadarState = S):
 
 
 @router.get("/runs")
-async def list_runs(page: int = Query(1, ge=1), pageSize: int = Query(20, ge=1, le=100), st: JobRadarState = S):
-    rows, total = st.store.list_runs(page, pageSize)
+async def list_runs(page: int = Query(1, ge=1), pageSize: int = Query(20, ge=1, le=100),
+                    flowId: str | None = Query(None, max_length=80), st: JobRadarState = S):
+    rows, total = st.store.list_runs(page, pageSize, flowId)
     return {"items": [run_out(r) for r in rows], "total": total, "totals": st.store.run_totals()}
 
 
@@ -140,10 +172,17 @@ async def get_run(run_id: int, st: JobRadarState = S):
     out["agents"] = [{"agent": x["agent"], "model": x["model"], "status": x["status"], "itemsIn": x["items_in"],
                       "itemsOut": x["items_out"], "llmCalls": x["llm_calls"], "durationMs": x["duration_ms"],
                       "note": x["note"]} for x in st.store.agent_steps(run_id)]
+    plugins = registry(st.store)
+    out["steps"] = [{
+        "seq": x["seq"], "instanceId": x["instance_id"], "pluginId": x["plugin_id"],
+        "name": plugins[x["plugin_id"]].manifest.name if x["plugin_id"] in plugins else x["plugin_id"],
+        "kind": x["kind"], "status": x["status"], "itemsIn": x["items_in"], "itemsOut": x["items_out"],
+        "llmCalls": x["llm_calls"], "durationMs": x["duration_ms"], "errorCode": x["error_code"],
+        "errorText": x["error_text"], "note": x["note"]} for x in st.store.run_steps(run_id)]
     return out
 
 
-@router.post("/runs", status_code=202)
+@router.post("/runs", status_code=202, dependencies=[Depends(rate_limit)])
 async def run_now(st: JobRadarState = S):
     if st.store.active_run_id() is not None:
         raise ApiError("conflict", "A run is already in progress.", 409)
@@ -160,11 +199,12 @@ async def run_now(st: JobRadarState = S):
 async def list_jobs(
     status: JobStatus | None = None, decision: str | None = Query(None, pattern="^(match|review|rejected)$"),
     minScore: int | None = Query(None, ge=0, le=100), source: str | None = Query(None, max_length=50),
-    q: str | None = Query(None, max_length=100), page: int = Query(1, ge=1), pageSize: int = Query(50, ge=1, le=200),
+    q: str | None = Query(None, max_length=100), excludeSource: str | None = Query(None, max_length=50),
+    page: int = Query(1, ge=1), pageSize: int = Query(50, ge=1, le=200),
     st: JobRadarState = S,
 ):
     rows, total = st.store.list_jobs(status=status, decision=decision, min_score=minScore, source=source, q=q,
-                                     page=page, page_size=pageSize)
+                                     exclude_source=excludeSource, page=page, page_size=pageSize)
     return {"items": [job_summary(j) for j in rows], "total": total, "page": page, "pageSize": pageSize}
 
 
@@ -222,7 +262,8 @@ class PasteReq(BaseModel):
 @router.post("/jobs/paste", dependencies=[Depends(rate_limit)])
 async def paste(body: PasteReq, request: Request, st: JobRadarState = S):
     s: Settings = request.app.state.settings
-    ctx_src = SourceContext(transport=getattr(request.app.state, "jobradar_transport", None),
+    transport = getattr(request.app.state, "jobradar_transport", None)
+    ctx_src = SourceContext(transport=transport, http=st.runner.safe_http(transport),
                             sleep=getattr(request.app.state, "sleep", asyncio.sleep), retries=1,
                             secrets=secrets_from(s))
     try:
@@ -241,9 +282,10 @@ async def paste(body: PasteReq, request: Request, st: JobRadarState = S):
     return job_detail(st.store, _job_or_404(st.store, items[0].id))
 
 
-@router.post("/jobs/check-links")
+@router.post("/jobs/check-links", dependencies=[Depends(rate_limit)])
 async def jobs_check_links(request: Request, st: JobRadarState = S):
-    return await check_links(st.store, getattr(request.app.state, "jobradar_transport", None))
+    transport = getattr(request.app.state, "jobradar_transport", None)
+    return await check_links(st.store, transport, http=st.runner.safe_http(transport))
 
 
 # ---------- settings ----------
@@ -310,5 +352,10 @@ async def profile_from_resume(body: ProfileReq, request: Request, st: JobRadarSt
 def error_json(kind: str, message: str, status: int) -> JSONResponse:  # pragma: no cover - helper for Kindred
     return JSONResponse({"error": {"kind": kind, "message": message}}, status_code=status)
 
+
+# The Flow tab's routes; imported last because they use the helpers above.
+from .flow_api import router as flow_router  # noqa: E402
+
+router.include_router(flow_router)
 
 __all__: list[Any] = ["router", "JobRadarState"]

@@ -338,6 +338,10 @@ class MockLLM:
             from .jobradar.pipeline.agents import mock_triage
 
             result = mock_triage(i)
+        elif task == "jobradar_custom_ai":
+            from .jobradar.plugins.custom.ai import mock_answer
+
+            result = mock_answer(i)
         else:
             raise ValueError(f"mock provider: unknown task {task!r}")
         return model_cls.model_validate(result.model_dump())

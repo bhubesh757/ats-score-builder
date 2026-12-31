@@ -5,11 +5,12 @@ for those, paste the JD text. Other career pages are fetched once and reduced to
 """
 from __future__ import annotations
 
+import asyncio
 import re
 from urllib.parse import urlparse
 
 from .models import RawJob
-from .pipeline.normalise import html_to_text
+from .pipeline.normalise import parse_html
 from .sources.ashby import API as ASHBY_API, parse_ashby
 from .sources.base import SourceContext, SourceError
 from .sources.greenhouse import API as GH_API, parse_greenhouse
@@ -55,15 +56,14 @@ async def fetch_pasted(url: str, text: str, ctx: SourceContext) -> RawJob:
         elif any(h in host for h in NO_FETCH):
             raise PasteError("Job Radar does not open LinkedIn or Naukri pages. Paste the JD text with the link.")
         else:
-            res = await ctx.get(url)
-            body = res.text[:500_000]
-            title_m = re.search(r"<title[^>]*>(.*?)</title>", body, re.I | re.S)
-            page_text = html_to_text(re.sub(r"<(script|style)\b.*?</\1>", " ", body, flags=re.I | re.S))
+            res = await ctx.get(url, allowed_hosts=None, deny_hosts=NO_FETCH)
+            page_text, title = await asyncio.to_thread(parse_html, res.text[:500_000])
             job = _from_text(url, page_text)
-            if title_m:
-                job.title = " ".join(html_to_text(title_m.group(1)).split())[:200] or job.title
+            job.title = title[:200] or job.title
             return job
     except SourceError as e:
+        if e.code == "blocked":
+            raise PasteError(f"That link cannot be opened: {e.text}. Paste the JD text instead.") from None
         raise PasteError(f"Could not read that link ({e.code}). Paste the JD text instead.") from None
     if not jobs:
         raise PasteError("That job was not found on the board. Paste the JD text instead.")

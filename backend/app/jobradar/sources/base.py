@@ -1,20 +1,25 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json as jsonlib
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
 
 from ..models import JobRadarSettings, RawJob
 
+if TYPE_CHECKING:
+    from ..plugins.netguard import SafeHttp
+
 USER_AGENT = "JobRadar/1.0 (+personal job search tool)"
 
 
 class SourceError(Exception):
-    """code: timeout | server | rate_limited | auth | parse | config | not_found | network"""
+    """code: timeout | server | rate_limited | auth | parse | config | not_found | network | blocked | too_large"""
 
     def __init__(self, code: str, text: str):
         super().__init__(text)
@@ -30,20 +35,58 @@ class SourceContext:
     secrets: dict[str, str] = field(default_factory=dict)  # never logged
     warn: Callable[[str], None] = lambda _m: None  # per-item problems (e.g. one email that won't parse)
 
-    async def get(self, url: str, *, params: dict | None = None, headers: dict | None = None) -> httpx.Response:
+    http: SafeHttp | None = None  # the guarded client; built from `transport` when not given
+    allowed_hosts: list[str] | None = None  # None: any public host (paste a link, check links)
+    max_bytes: int = 25_000_000
+    cache: Any = None  # the Store, for requests with a `ttl`
+    cache_scope: str = ""  # "plugin id@version": one plugin's cached answers are never given to another
+
+    def client(self) -> SafeHttp:
+        if self.http is None:
+            from ..plugins.netguard import SafeHttp
+
+            self.http = SafeHttp(self.transport)
+        return self.http
+
+    async def get(self, url: str, *, params: dict | None = None, headers: dict | None = None,
+                  **kw: Any) -> httpx.Response:
         """GET with retry: timeout/5xx retried 3 times with backoff; 429 and 401/403 are not retried."""
+        return await self.send("GET", url, params=params, headers=headers, **kw)
+
+    async def send(self, method: str, url: str, *, params: dict | None = None, headers: dict | None = None,
+                   json: Any = None, data: Any = None, ttl: int = 0, retries: int | None = None, **guard: Any) -> httpx.Response:
+        """A guarded request with the source error codes. `ttl` seconds: reuse a cached successful answer."""
         h = {"User-Agent": USER_AGENT, **(headers or {})}
+        key = ""
+        if ttl and self.cache is not None:
+            # Headers can hold credentials, so an answer is only reused for a request that sends the same ones.
+            sent = hashlib.sha256(jsonlib.dumps(sorted((k.lower(), v) for k, v in h.items())).encode()).hexdigest()
+            key = hashlib.sha256(jsonlib.dumps(
+                [self.cache_scope, sent, method, url, params, json, data], sort_keys=True).encode()).hexdigest()
+            body = self.cache.cache_get(key, ttl)
+            if body is not None:
+                return httpx.Response(200, content=body, request=httpx.Request(method, url))
+        # Only reads are repeated; a POST is sent once.
+        retries = (self.retries if method == "GET" else 0) if retries is None else retries
+        guard.setdefault("allowed_hosts", self.allowed_hosts)
+        guard.setdefault("max_bytes", self.max_bytes)
         delay = 1.0
-        for attempt in range(self.retries + 1):
+        for attempt in range(retries + 1):
             try:
-                async with httpx.AsyncClient(transport=self.transport, timeout=self.timeout, follow_redirects=True) as c:
-                    res = await c.get(url, params=params, headers=h)
+                res = await self.client().request(method, url, params=params, headers=h, json=json, data=data,
+                                                  timeout=self.timeout, **guard)
             except httpx.TimeoutException:
                 err = SourceError("timeout", "request timed out")
             except httpx.HTTPError as e:
                 err = SourceError("network", f"network error ({type(e).__name__})")
+            except SourceError as e:
+                if e.code != "timeout":
+                    raise
+                err = e
             else:
                 if res.is_success:
+                    if key:
+                        self.cache.cache_put(key, res.content)
                     return res
                 if res.status_code == 429:
                     raise SourceError("rate_limited", "429 rate limit; source paused until the next run")
@@ -54,7 +97,7 @@ class SourceContext:
                 if res.status_code < 500:
                     raise SourceError("http", f"HTTP {res.status_code}")
                 err = SourceError("server", f"HTTP {res.status_code}")
-            if attempt == self.retries:
+            if attempt == retries:
                 raise err
             await self.sleep(delay)
             delay *= 2

@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from ...text import match_keyword
+from ...text import first_keyword
 from ..models import Candidate, Filters
 from .normalise import company_key
 
@@ -49,6 +49,11 @@ def any_role(title: str, roles: list[str]) -> bool:
     return not roles or any(role_matches(title, r) for r in roles)
 
 
+def _has_word(text: str, phrase: str) -> bool:
+    """`phrase` in `text` as whole words, so "india" is not found in "indiana"."""
+    return phrase in text and re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", text) is not None
+
+
 def location_ok(location: str, allowed: list[str]) -> bool | None:
     """True / False, or None when the job has no location to check."""
     if not allowed:
@@ -61,12 +66,12 @@ def location_ok(location: str, allowed: list[str]) -> bool | None:
         if not al:
             continue
         if "remote" in al:
-            if "remote" in loc and ("india" in loc or re.fullmatch(r"\W*(?:fully\s+)?remote\W*", loc)):
+            if "remote" in loc and (_has_word(loc, "india") or re.fullmatch(r"\W*(?:fully\s+)?remote\W*", loc)):
                 return True
             continue
-        if al in loc:
+        if _has_word(loc, al):
             return True
-        if al == "india" and any(c in loc for c in INDIAN_CITIES):
+        if al == "india" and any(_has_word(loc, c) for c in INDIAN_CITIES):
             return True
     return False
 
@@ -80,40 +85,70 @@ def company_in(company: str, names: list[str]) -> bool:
     return False
 
 
-def apply_filters(c: Candidate, f: Filters, now: datetime) -> Candidate:
-    """Sets c.decision='rejected' + c.reject_reason, or adds review flags. Returns c."""
-    c.review_flags = []
+# Each check returns the reason to reject, or None, and may add a review flag.
 
-    def reject(reason: str) -> Candidate:
-        c.decision, c.reject_reason = "rejected", reason
-        return c
-
+def check_block(c: Candidate, f: Filters, now: datetime) -> str | None:
     if company_in(c.company, f.companiesBlock):
-        return reject(f"blocked company: {c.company}")
-    hay = f"{c.title}\n{c.jd_text}"
-    for w in f.blockWords:
-        if w and match_keyword(hay, w):
-            return reject(f"blocked word: {w}")
+        return f"blocked company: {c.company}"
+    word = first_keyword(f"{c.title}\n{c.jd_text}", f.blockWords) if f.blockWords else None
+    return f"blocked word: {word}" if word else None
+
+
+def check_age(c: Candidate, f: Filters, now: datetime) -> str | None:
     if c.posted_at is None:
         c.review_flags.append("posted date unknown")
-    else:
-        age = (now - c.posted_at).total_seconds() / 86400
-        if age > f.maxAgeDays:
-            return reject(f"posted {int(age)} days ago (limit {f.maxAgeDays})")
+        return None
+    age = (now - c.posted_at).total_seconds() / 86400
+    return f"posted {int(age)} days ago (limit {f.maxAgeDays})" if age > f.maxAgeDays else None
+
+
+def check_location(c: Candidate, f: Filters, now: datetime) -> str | None:
     loc = location_ok(c.location, f.locations)
     if loc is False:
-        return reject(f"location {c.location} is not in {', '.join(f.locations)}")
+        return f"location {c.location} is not in {', '.join(f.locations)}"
     if loc is None:
         c.review_flags.append("location unknown")
-    if not any_role(c.title, f.roles):
-        return reject("title is not one of your roles")
+    return None
+
+
+def check_role(c: Candidate, f: Filters, now: datetime) -> str | None:
+    return None if any_role(c.title, f.roles) else "title is not one of your roles"
+
+
+def check_experience(c: Candidate, f: Filters, now: datetime) -> str | None:
     if c.min_experience is None:
         c.review_flags.append("experience not stated")
     elif c.min_experience > f.stretchExperience:
-        return reject(f"asks {c.min_experience:g}+ years (your stretch limit is {f.stretchExperience:g})")
+        return f"asks {c.min_experience:g}+ years (your stretch limit is {f.stretchExperience:g})"
     elif c.min_experience > f.maxMinExperience:
         c.review_flags.append(f"stretch: asks {c.min_experience:g} years")
+    return None
+
+
+def check_allow(c: Candidate, f: Filters, now: datetime) -> str | None:
     if f.companiesAllow and not company_in(c.company, f.companiesAllow):
-        return reject("company is not in your allow list")
-    c.decision, c.reject_reason = "review", ""
+        return "company is not in your allow list"
+    return None
+
+
+CHECKS = (check_block, check_age, check_location, check_role, check_experience, check_allow)
+# Flags the checks above add; a later re-check removes them before running again.
+CHECK_FLAGS = ("posted date unknown", "location unknown", "experience not stated", "stretch:")
+
+
+def run_checks(c: Candidate, f: Filters, now: datetime, checks=CHECKS) -> bool:
+    """Runs the checks in order; on the first failure rejects the job. True when it passed."""
+    for check in checks:
+        reason = check(c, f, now)
+        if reason:
+            c.decision, c.reject_reason = "rejected", reason
+            return False
+    return True
+
+
+def apply_filters(c: Candidate, f: Filters, now: datetime) -> Candidate:
+    """Sets c.decision='rejected' + c.reject_reason, or adds review flags. Returns c."""
+    c.review_flags = []
+    if run_checks(c, f, now):
+        c.decision, c.reject_reason = "review", ""
     return c

@@ -10,6 +10,8 @@ import httpx
 from .models import Candidate, Filters, Requirements
 from .pipeline.filters import apply_filters
 from .pipeline.score import score_candidate
+from .plugins.netguard import SafeHttp
+from .sources.base import USER_AGENT, SourceError
 from .store import Store, iso, parse_dt
 
 NO_FETCH_HOSTS = ("linkedin.com", "naukri.com")  # never opened: alerts only
@@ -45,6 +47,8 @@ def rescore_all(store: Store, filters: Filters, now: datetime) -> int:
     """After saving new filters, re-score stored jobs so the list reflects them. Statuses are untouched."""
     rows = []
     for j in store.all_jobs():
+        if j["flow_id"] != "default":  # other flows score their own jobs
+            continue
         c = score_candidate(apply_filters(candidate_from_row(j), filters, now), filters)
         rows.append((c.id, c.score, c.decision, c.reject_reason, c.reason, c.breakdown, c.matched, c.missing))
     store.update_scores(rows)
@@ -109,29 +113,30 @@ def alerts(store: Store, now: datetime, scheduler_on: bool) -> list[dict]:
 
 
 async def check_links(store: Store, transport: httpx.AsyncBaseTransport | None = None, limit: int = 50,
-                      timeout: float = 10.0) -> dict:
+                      timeout: float = 10.0, http: SafeHttp | None = None) -> dict:
     """Marks a job closed when every checkable link answers 404 or 410. LinkedIn/Naukri links are never opened."""
     checked = closed = 0
     jobs = [j for j in store.all_jobs() if not j["closed"] and j["status"] not in ("dismissed", "rejected", "offer")]
-    async with httpx.AsyncClient(transport=transport, timeout=timeout, follow_redirects=True,
-                                 headers={"User-Agent": "JobRadar/1.0"}) as c:
-        for j in jobs[:limit]:
-            urls = [link["url"] for link in j["links"]
-                    if not any(h in link["url"].lower() for h in NO_FETCH_HOSTS)
-                    and not link["source"].startswith("sample")]
-            if not urls:
-                continue
-            checked += 1
-            gone = 0
-            for u in urls:
-                try:
-                    res = await c.get(u)
-                    gone += res.status_code in (404, 410)
-                except httpx.HTTPError:
-                    pass
-            if gone == len(urls):
-                store.set_job_fields(j["id"], closed=1)
-                closed += 1
+    http = http or SafeHttp(transport)
+    for j in jobs[:limit]:
+        urls = [link["url"] for link in j["links"]
+                if not any(h in link["url"].lower() for h in NO_FETCH_HOSTS)
+                and not link["source"].startswith("sample")]
+        if not urls:
+            continue
+        checked += 1
+        gone = 0
+        for u in urls:
+            try:
+                # Only the status matters, so stop after the first chunk of the page.
+                res = await http.request("GET", u, allowed_hosts=None, deny_hosts=NO_FETCH_HOSTS, timeout=timeout,
+                                         headers={"User-Agent": USER_AGENT}, until=lambda _body: True)
+                gone += res.status_code in (404, 410)
+            except (httpx.HTTPError, SourceError):
+                pass
+        if gone == len(urls):
+            store.set_job_fields(j["id"], closed=1)
+            closed += 1
     return {"checked": checked, "closed": closed}
 
 
