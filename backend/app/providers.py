@@ -42,6 +42,8 @@ class Provider:
     json_mode: bool = True
     extra_body: dict[str, Any] = field(default_factory=dict)
     extra_headers: dict[str, str] = field(default_factory=dict)
+    # Tried in order when the chosen model times out, is missing, overloaded or answers badly (FallbackLLM).
+    fallback_models: tuple[str, ...] = ()
 
     def public(self, *, server_key: bool, models: list[dict] | None = None) -> dict:
         return {
@@ -56,18 +58,21 @@ class Provider:
 
 
 GEMINI_MODELS = (
-    # https://aistudio.google.com/docs/models (2026-12-31), text models; plus gemini-3.7-flash (still served, on OpenRouter)
-    ("gemini-3.8-flash", "Gemini 3.8 Flash"),
-    ("gemini-4-hydrogen", "Gemini Hydrogen"),
-    ("gemini-4-carbon", "Gemini Carbon"),
-    ("gemini-4-neon", "Gemini Neon"),
+    # Ordered by what answered fastest on a real AI Studio key, 2026-12-31 (one tiny JSON call each):
+    # working: 3.5-flash-lite 1.0s, 3.1-flash-lite 1.1s, 3-flash-preview 2.4s, 3.5-flash 10s, 3.6-flash 20s;
+    # no answer within 90s: 3.8-flash, 3.7-flash, 4-hydrogen; paid tier only (429 on that key): pro, 4-carbon, 4-neon.
+    ("gemini-3-flash-preview", "Gemini 3 Flash (preview) · fast, recommended"),
+    ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite · fastest"),
+    ("gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite · fast"),
+    ("gemini-3.5-flash", "Gemini 3.5 Flash"),
+    ("gemini-3.6-flash", "Gemini 3.6 Flash · slow"),
+    ("gemini-3.8-flash", "Gemini 3.8 Flash · may time out"),
+    ("gemini-3.7-flash", "Gemini 3.7 Flash · may time out"),
+    ("gemini-4-hydrogen", "Gemini Hydrogen · may time out"),
     ("gemini-helium", "Gemini Helium"),
-    ("gemini-3.7-flash", "Gemini 3.7 Flash"),
-    ("gemini-3.6-flash", "Gemini 3.6 Flash"),
-    ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
-    ("gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite"),
-    ("gemini-3.1-pro-preview", "Gemini 3.1 Pro (preview)"),
-    ("gemini-3-flash-preview", "Gemini 3 Flash (preview)"),
+    ("gemini-4-carbon", "Gemini Carbon · paid tier"),
+    ("gemini-4-neon", "Gemini Neon · paid tier"),
+    ("gemini-3.1-pro-preview", "Gemini 3.1 Pro (preview) · paid tier"),
 )
 
 OPENROUTER_MODELS = (
@@ -106,10 +111,12 @@ PROVIDERS: tuple[Provider, ...] = (
         "openrouter", "OpenRouter", "openai_compat", "https://openrouter.ai/api/v1",
         "https://openrouter.ai/settings/keys", "sk-or-", "google/gemini-3.8-flash", OPENROUTER_MODELS,
         env_key="OPENROUTER_API_KEY", extra_headers=OPENROUTER_HEADERS,
+        fallback_models=("google/gemini-3.6-flash", "google/gemini-3.5-flash-lite"),
     ),
     Provider(
         "gemini", "Google Gemini (AI Studio)", "gemini", "https://generativelanguage.googleapis.com/v1beta/models",
-        "https://aistudio.google.com/apikey", "AIza", "gemini-3.8-flash", GEMINI_MODELS, env_key="GEMINI_API_KEY",
+        "https://aistudio.google.com/apikey", "AIza", "gemini-3-flash-preview", GEMINI_MODELS, env_key="GEMINI_API_KEY",
+        fallback_models=("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"),
     ),
     Provider(
         # https://developers.openai.com/api/docs/models ; GPT-6 family rejects a custom temperature, so none is sent.
@@ -240,8 +247,17 @@ def make_provider_client(
                             transport=transport, sleep=sleep)
     return OpenAICompatClient(
         api_key, model, base_url=base_url or p.base_url, timeout=s.REQUEST_TIMEOUT, transport=transport, sleep=sleep,
-        temperature=p.temperature, json_mode=p.json_mode, extra_body=p.extra_body, extra_headers=p.extra_headers,
+        temperature=p.temperature, json_mode=p.json_mode, extra_body=_extra_body(p, model), extra_headers=p.extra_headers,
     )
+
+
+def _extra_body(p: Provider, model: str) -> dict:
+    """OpenRouter: keep reasoning short on thinking models so a full resume answers in seconds, not minutes.
+    OpenRouter ignores `reasoning` for models that do not reason."""
+    body = dict(p.extra_body or {})
+    if p.id == "openrouter":
+        body.setdefault("reasoning", {"effort": "low", "exclude": True})
+    return body
 
 
 # ---------- live model listing ----------

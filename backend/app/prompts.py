@@ -1,6 +1,7 @@
 import json
 from dataclasses import dataclass, field
 
+from .context import MAX_JD_CHARS, MAX_RESUME_CHARS, clean_text, prune, resume_for_model
 from .schemas import JD, Resume
 
 SYSTEM_RULES = """You are an ATS and resume analysis engine. Output JSON only, matching the schema.
@@ -25,7 +26,7 @@ def resume_to_json_prompt(resume_text: str) -> Prompt:
 
 RESUME TEXT:
 """
-{resume_text}
+{clean_text(resume_text, MAX_RESUME_CHARS)}
 """''')
 
 
@@ -36,7 +37,7 @@ Keywords must be short skills, tools or domain terms (for example "Kubernetes", 
 
 JOB DESCRIPTION:
 """
-{jd_text}
+{clean_text(jd_text, MAX_JD_CHARS)}
 """''')
 
 
@@ -51,8 +52,8 @@ JD.mustHave:
 JD.title: {jd.title}
 JD.responsibilities: {_j(jd.responsibilities)}
 
-RESUME (JSON):
-{_j(resume.model_dump(mode="json", exclude_none=True))}''')
+RESUME (JSON, contact details omitted):
+{_j(resume_for_model(resume))}''')
 
 
 @dataclass
@@ -79,7 +80,7 @@ Extra rules enforced by code (a rewrite that breaks them is rejected):
 - Skills may only come from the input skills, the CONFIRMED SKILLS list, or a plain synonym of one of them.
 
 JD (JSON):
-{_j(ctx.jd.model_dump(mode="json", exclude_none=True))}
+{_j(prune(ctx.jd.model_dump(mode="json", exclude_none=True)))}
 
 KEYWORDS STILL MISSING (evidenceInResume=true means the resume supports it in meaning, so you may phrase it using JD terminology; false means do NOT add it):
 {_j(ctx.missing)}
@@ -90,8 +91,8 @@ SCORER SUGGESTIONS:
 CONFIRMED SKILLS (the user says they truly have these; you may add them to skills and use them in wording):
 {_j(ctx.ticked_skills)}
 
-INPUT RESUME (JSON):
-{_j(ctx.resume.model_dump(mode="json", exclude_none=True))}{violations}''')
+INPUT RESUME (JSON; email, phone and links are omitted on purpose and restored by code: return them empty):
+{_j(resume_for_model(ctx.resume))}{violations}''')
 
 
 def outreach_prompt(
@@ -122,7 +123,7 @@ JOB LINK: {job_url}
 JOB ID: {job_id}
 
 JD (JSON):
-{_j(jd.model_dump(mode="json", exclude_none=True))}
+{_j(prune(jd.model_dump(mode="json", exclude_none=True, exclude={"keywordsWithSynonyms"})))}
 
-RESUME (JSON):
-{_j(resume.model_dump(mode="json", exclude_none=True))}{retry}''')
+RESUME (JSON, contact details omitted):
+{_j(resume_for_model(resume))}{retry}''')

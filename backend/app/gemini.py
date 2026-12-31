@@ -17,8 +17,21 @@ log = logging.getLogger("ats.gemini")
 
 ErrorKind = Literal[
     "no_key", "auth", "quota", "server", "network", "not_found",
-    "schema_unsupported", "invalid_response", "bad_request",
+    "schema_unsupported", "invalid_response", "bad_request", "timeout",
 ]
+
+
+def timeout_error(seconds: float) -> "GeminiError":
+    return GeminiError(
+        "timeout",
+        f"The AI model did not answer within {int(seconds)} seconds. Thinking models can be slow on a full resume: "
+        "try a faster model (a flash or flash-lite one) or try again.",
+    )
+
+
+def http_timeout(seconds: float) -> httpx.Timeout:
+    """Long read time for slow models, short connect time so a dead network fails fast."""
+    return httpx.Timeout(seconds, connect=15.0)
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -43,9 +56,9 @@ def map_http_error(status: int, body_text: str, model: str) -> GeminiError:
     if status == 400 and re.search("schema", detail, re.I) and not re.search("api key", detail, re.I):
         return GeminiError("schema_unsupported", "Gemini rejected the response schema.", status)
     if status in (400, 401, 403):
-        return GeminiError("auth", "The server's Gemini API key is invalid or not permitted.", status)
+        return GeminiError("auth", "Gemini rejected the API key (invalid, revoked or not permitted).", status)
     if status == 404:
-        return GeminiError("not_found", f'Model "{model}" was not found for the server\'s key. Pick another model.', status)
+        return GeminiError("not_found", f'Model "{model}" was not found for this key. Pick another model.', status)
     if status == 429:
         return GeminiError("quota", "Gemini quota or rate limit reached. Wait a minute and try again.", status)
     if status >= 500 or status == 408:
@@ -77,8 +90,10 @@ class GeminiClient:
         transport: httpx.AsyncBaseTransport | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         temperature: float = 0.2,
+        thinking_level: str | None = "low",
     ):
         self.api_key = api_key
+        self.thinking_level = thinking_level  # Gemini 3+: cap thinking; dropped automatically if the model refuses it
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
@@ -92,8 +107,11 @@ class GeminiClient:
         retried = False
         while True:
             try:
-                async with httpx.AsyncClient(transport=self.transport, timeout=self.timeout) as http:
+                async with httpx.AsyncClient(transport=self.transport, timeout=http_timeout(self.timeout)) as http:
                     res = await http.post(url, headers=headers, json=body)
+            except httpx.TimeoutException:
+                # No retry: the provider may already have spent the tokens; retrying would only double the cost.
+                raise timeout_error(self.timeout) from None
             except httpx.HTTPError:
                 # Deliberately do not include the exception text: it can echo URLs/headers.
                 raise GeminiError("network", "Network error: the server could not reach Google Gemini. Try again.") from None
@@ -102,6 +120,12 @@ class GeminiClient:
                     return res.json()
                 except ValueError:
                     return {}
+            if (res.status_code == 400 and "thinkingConfig" in body.get("generationConfig", {})
+                    and re.search("thinking", _detail(res.text), re.I)):
+                # This model does not accept a thinking level: remember that and resend without it.
+                self.thinking_level = None
+                body = {**body, "generationConfig": {k: v for k, v in body["generationConfig"].items() if k != "thinkingConfig"}}
+                continue
             err = map_http_error(res.status_code, res.text, self.model)
             if not retried and err.kind in ("quota", "server"):
                 retried = True
@@ -111,14 +135,17 @@ class GeminiClient:
             raise err
 
     def _body(self, system: str, prompt: str, schema_key: str, schema: Any) -> dict:
+        config: dict[str, Any] = {
+            "temperature": self.temperature,
+            "responseMimeType": "application/json",
+            schema_key: schema,
+        }
+        if self.thinking_level and re.match(r"gemini-([3-9]|\d{2,})", self.model):
+            config["thinkingConfig"] = {"thinkingLevel": self.thinking_level}
         return {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "temperature": self.temperature,
-                "responseMimeType": "application/json",
-                schema_key: schema,
-            },
+            "generationConfig": config,
         }
 
     async def generate_json(

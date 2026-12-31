@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from . import service
 from .config import VERSION, Settings
 from .store import LEGACY_KEY_PROVIDER, Store, hint, workspace_id
-from .llm import LLMClient, make_client, openrouter_model, provider_configured
+from .llm import FallbackLLM, LLMClient, make_client, openrouter_model, provider_configured
 from .providers import (
     ModelCache, Provider, active_providers, fetch_live_models, get_provider, make_provider_client, server_base_url,
     server_default_model, server_key, server_usable,
@@ -30,7 +30,7 @@ _model_cache = ModelCache()
 router = APIRouter(prefix="/api")
 
 HTTP_STATUS = {
-    "no_key": 503, "auth": 502, "quota": 429, "server": 502, "network": 502,
+    "no_key": 503, "auth": 502, "quota": 429, "server": 502, "network": 502, "timeout": 504,
     "not_found": 502, "schema_unsupported": 502, "invalid_response": 502, "bad_request": 502,
 }
 
@@ -178,11 +178,33 @@ async def _client_for_provider(request: Request, p: Provider, model: str | None)
         chosen = openrouter_model(chosen)
     elif p.kind == "gemini":
         chosen = chosen.removeprefix("google/").removeprefix("models/")
-    c = make_provider_client(s, p, chosen, key or "", base_url=base_url, transport=_transport(request),
-                             sleep=getattr(request.app.state, "sleep", asyncio.sleep))
+    sleep = getattr(request.app.state, "sleep", asyncio.sleep)
     request.state.llm_provider = p.id
-    request.state.llm_model = c.model
-    return c
+    request.state.llm_model = chosen
+    backups = [m for m in p.fallback_models if m != chosen][: s.MAX_FALLBACKS] if s.MODEL_FALLBACK else []
+    if source == "server":  # the server's key stays within its allowlist
+        backups = [m for m in backups if _model_ok(s, p, m, source)]
+    if not backups:
+        return make_provider_client(s, p, chosen, key or "", base_url=base_url, transport=_transport(request), sleep=sleep)
+    quick = s.model_copy(update={"REQUEST_TIMEOUT": min(s.REQUEST_TIMEOUT, s.FALLBACK_TIMEOUT)})
+    clients = [make_provider_client(quick, p, chosen, key or "", base_url=base_url, transport=_transport(request), sleep=sleep)]
+    for i, m in enumerate(backups):
+        last = i == len(backups) - 1
+        clients.append(make_provider_client(s if last else quick, p, m, key or "", base_url=base_url,
+                                            transport=_transport(request), sleep=sleep))
+
+    def switched(model: str) -> None:
+        request.state.llm_model = model
+
+    return FallbackLLM(clients, on_switch=switched)
+
+
+def _model_ok(s: Settings, p: Provider, model: str, source: str) -> bool:
+    try:
+        _check_model(s, p, model, source)
+        return True
+    except ApiError:
+        return False
 
 
 async def _client_for(request: Request, model: str | None) -> LLMClient:

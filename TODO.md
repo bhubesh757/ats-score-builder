@@ -55,6 +55,14 @@ Legend: [x] done, [ ] open.
 - [x] Role pack = CV PDF + CV Overleaf .tex (user's template) + Outreach DOCX + Outreach PDF + README.txt
 - [x] CV PDF styled like the Overleaf template (grey section bars, right-aligned dates, bold lead-ins)
 
+## 0.4.1: no more timeouts after analysing
+- [x] Time limit 240s with a real `timeout` error (504) and no retry (tokens already spent); short connect timeout
+- [x] Gemini 3+: thinkingLevel low (dropped automatically if a model refuses it); OpenRouter: reasoning effort low
+- [x] Automatic model fallback (FallbackLLM): next working model on timeout / not found / overloaded / quota / bad output
+- [x] Gemini defaults from a live check of every model: 3-flash-preview, then 3.5-flash-lite, 3.1-flash-lite
+- [x] Context engineering (app/context.py): cleaned + capped text, pruned JSON, contact details never sent to the model
+- Live run on nova: analyze 9.0s, rewrite 11.6s (was 36-190s and 502s)
+
 ## Later (not done)
 - [ ] PDF / DOCX export of the tailored resume inside the pack (text and Markdown today)
 - [ ] Anthropic provider

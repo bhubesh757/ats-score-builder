@@ -23,7 +23,7 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from .config import Settings
-from .gemini import GeminiClient, GeminiError
+from .gemini import GeminiClient, GeminiError, http_timeout, timeout_error
 
 log = logging.getLogger("ats.llm")
 
@@ -111,8 +111,10 @@ class OpenAICompatClient:
         retried = False
         while True:
             try:
-                async with httpx.AsyncClient(transport=self.transport, timeout=self.timeout) as http:
+                async with httpx.AsyncClient(transport=self.transport, timeout=http_timeout(self.timeout)) as http:
                     res = await http.post(f"{self.base_url}/chat/completions", headers=headers, json=body)
+            except httpx.TimeoutException:
+                raise timeout_error(self.timeout) from None  # no retry: the tokens may already be spent
             except httpx.HTTPError:
                 raise LLMError("network", "Network error: the server could not reach the AI provider. Try again.") from None
             if res.is_success:
@@ -218,3 +220,45 @@ def provider_configured(s: Settings) -> bool:
     if s.LLM_PROVIDER == "openai":
         return bool(s.OPENAI_API_KEY) or not s.OPENAI_BASE_URL.startswith("https://api.openai.com")
     return bool(s.GEMINI_API_KEY)
+
+
+# Errors where another model may well succeed. Not auth/no_key (every model would fail the same way).
+FALLBACK_KINDS = {"timeout", "not_found", "server", "quota", "invalid_response", "schema_unsupported", "bad_request", "network"}
+
+
+class FallbackLLM:
+    """Tries the chosen model, then each fallback model in order, when a call fails in a way another model can fix.
+
+    Once a fallback answers, later calls in the same request start with it (analyze makes three calls), so a broken
+    or overloaded model is only paid for once. `on_switch(model)` lets the route record which model really answered.
+    """
+
+    def __init__(self, clients: list[LLMClient], on_switch: Callable[[str], None] | None = None):
+        assert clients
+        self.clients = list(clients)
+        self.on_switch = on_switch
+        self.tried: list[tuple[str, str]] = []  # (model, error kind), for logs and tests
+
+    @property
+    def model(self) -> str:
+        return self.clients[0].model
+
+    async def generate_json(self, **kw):
+        last: LLMError | None = None
+        for i, c in enumerate(list(self.clients)):
+            try:
+                out = await c.generate_json(**kw)
+            except LLMError as e:
+                if e.kind not in FALLBACK_KINDS:
+                    raise
+                self.tried.append((c.model, e.kind))
+                log.warning("model failed kind=%s model=%s; trying next", e.kind, c.model)
+                last = e
+                continue
+            if i:
+                self.clients = [c] + [x for x in self.clients if x is not c]
+                if self.on_switch:
+                    self.on_switch(c.model)
+            return out
+        assert last is not None
+        raise last

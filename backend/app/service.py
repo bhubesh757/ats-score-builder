@@ -1,6 +1,7 @@
 """Orchestration of the prompts (P1-P5) on top of any LLM provider (app/llm.py)."""
 import asyncio
 
+from .context import restore_contact
 from .llm import LLMClient
 from .outreach import check_outreach, template_outreach
 from .guard import check_fabrication
@@ -60,11 +61,13 @@ async def rewrite_with_guard(c: LLMClient, req: RewriteReq) -> RewriteResp:
             missing=[{"term": m.term, "evidenceInResume": m.evidenceInResume} for m in req.report.missingKeywords],
             top_fixes=req.report.topFixes, ticked_skills=req.tickedSkills, violations=violations,
         ))
-        return await c.generate_json(
+        out = await c.generate_json(
             system=p.system, prompt=p.prompt, json_schema=FIXER_JSON_SCHEMA, model_cls=FixerOutput,
             task="rewrite", inputs={"resume": req.resume, "jd": req.jd, "ticked": req.tickedSkills,
                     "missing": [m.term for m in req.report.missingKeywords]},
         )
+        # Contact details were not sent to the model (app/context.py); put the user's own back.
+        return out.model_copy(update={"resume": restore_contact(out.resume, req.resume)})
 
     out = await rewrite([])
     guard = check_fabrication(original, out.resume, req.tickedSkills, synonyms)

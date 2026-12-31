@@ -4,9 +4,9 @@ from typing import Annotated, Literal
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
-DEFAULT_MODELS = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
+DEFAULT_MODELS = ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash"]
 
 
 def _split(v):
@@ -31,7 +31,13 @@ class Settings(BaseSettings):
     GEMINI_MODEL: str = "gemini-3.8-flash"
     ALLOWED_MODELS: Annotated[list[str], NoDecode] = DEFAULT_MODELS
     CORS_ORIGINS: Annotated[list[str], NoDecode] = ["http://localhost:5173", "http://127.0.0.1:5173"]
-    REQUEST_TIMEOUT: float = 60.0
+    # Seconds to wait for one model call. Thinking models (Gemini 3 preview, GPT-6, Claude) can take well over a minute
+    # on a full resume; a shorter limit cuts the call off after the provider has already spent the tokens.
+    REQUEST_TIMEOUT: float = 240.0
+    # Automatic model fallback: per-attempt time limit when other models are left to try, and how many to try.
+    MODEL_FALLBACK: bool = True
+    FALLBACK_TIMEOUT: float = 90.0
+    MAX_FALLBACKS: int = 2
     RATE_LIMIT_PER_MINUTE: int = 20
     MAX_BODY_BYTES: int = 1_000_000
     GEMINI_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta/models"
