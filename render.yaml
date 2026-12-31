@@ -13,6 +13,8 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.13.5
+      - key: LLM_PROVIDER
+        value: gemini           # or openai (set OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL) or mock
       - key: GEMINI_API_KEY
         sync: false            # set in the Render dashboard when the Blueprint is created; never committed
       - key: GEMINI_MODEL

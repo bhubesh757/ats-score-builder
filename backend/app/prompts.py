@@ -92,3 +92,37 @@ CONFIRMED SKILLS (the user says they truly have these; you may add them to skill
 
 INPUT RESUME (JSON):
 {_j(ctx.resume.model_dump(mode="json", exclude_none=True))}{violations}''')
+
+
+def outreach_prompt(
+    resume: Resume, jd: JD, company: str, referrer: str, job_url: str, job_id: str, violations: list[str] | None = None,
+) -> Prompt:
+    """P5: referral request email + LinkedIn connection note + LinkedIn message, written as the candidate."""
+    retry = ""
+    if violations:
+        joined = "\n- ".join(violations)
+        retry = f"\n\nYOUR PREVIOUS DRAFTS WERE REJECTED for these reasons. Fix them:\n- {joined}"
+    return Prompt(SYSTEM_RULES, f'''Write three short outreach drafts that the candidate will send themselves to ask an employee for a referral for this role.
+Write in the first person as the candidate, plain and polite, with no flattery or cliches.
+
+1. referralEmail: subject and body. Body 90-160 words: greeting to the referrer, who the candidate is (current title and employer from the resume), the role and company, two or three concrete matches between the resume and the JD, a clear ask for a referral, a thank-you and the candidate's first name.
+2. linkedinNote: a connection-request note of at most 280 characters.
+3. linkedinMessage: a LinkedIn message of 60-120 words for after they connect.
+
+Rules enforced by code (drafts that break them are rejected):
+- Use only facts from the resume. Never invent experience, employers, numbers, skills or a past connection with the referrer.
+- Every number you write must already appear in the resume or the JD.
+- linkedinNote must be 300 characters or fewer.
+- If the referrer name is empty, write "[Referrer name]". If the job link is empty, write "[Job link]".
+
+ROLE: {jd.title}
+COMPANY: {company or "[Company]"}
+REFERRER NAME: {referrer}
+JOB LINK: {job_url}
+JOB ID: {job_id}
+
+JD (JSON):
+{_j(jd.model_dump(mode="json", exclude_none=True))}
+
+RESUME (JSON):
+{_j(resume.model_dump(mode="json", exclude_none=True))}{retry}''')

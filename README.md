@@ -6,9 +6,42 @@ That changed: AI calls now go through a small Python (FastAPI) backend deployed 
 | Where | What |
 | --- | --- |
 | Browser (`src/`) | file parsing (PDF/DOCX/TXT), deterministic scorer, fix-loop orchestration (max 3 iterations, stop at target or gain < 2, re-score locally), UI |
-| Server (`backend/`) | Gemini client, prompts P1-P4, pydantic schemas, rewrite + fabrication guard (with one violations retry) |
+| Server (`backend/`) | LLM provider (Gemini, any OpenAI-compatible API, or offline mock), prompts P1-P5, pydantic schemas, rewrite + fabrication guard (with one violations retry), referral/LinkedIn drafts + outreach guard |
 
-The Gemini key exists only as the server env var `GEMINI_API_KEY`; the browser never sees it. Resumes are sent to the server and Google Gemini; nothing is stored.
+## Role packs (one zip per job)
+
+Upload a resume, paste the JD, score, then **Fix resume**. Under the report:
+
+1. **Shortlist and OA chance**: a range and band for being shortlisted and for getting an online assessment, cold and
+   with a referral, with what helps and what hurts. It is an estimate from fixed rules (`src/estimate/oa.ts`), not data
+   from any employer.
+2. **Referral email and LinkedIn**: add the company, the referrer's name and the job link (optional), then
+   **Draft referral messages**. You get a referral email, a LinkedIn connection note (300 characters or fewer) and a
+   LinkedIn message. They are editable drafts. The app never sends anything.
+3. **Download role pack (.zip)**: `Company_Role_date/` with the tailored resume (.md, .txt), the original, the diff and
+   reasons, the ATS report before and after, the OA estimate, the three drafts and `pack.json`.
+
+A sample made from a made-up resume and JD is in `demo/role-pack-sample.zip`. See `TODO.md` for what is done and open.
+
+The Gemini key exists only as the server env var `GEMINI_API_KEY`; the browser never sees it.
+
+### LLM provider
+
+| `LLM_PROVIDER` | Needs | Notes |
+| --- | --- | --- |
+| `gemini` (default) | `GEMINI_API_KEY` | Model chosen in the app, checked against `ALLOWED_MODELS` |
+| `openrouter` | `OPENROUTER_API_KEY` (optional, see below) | Gemini through OpenRouter: the app's model name becomes `google/<name>` |
+| `openai` | `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL` | Any OpenAI-compatible API: OpenAI, Groq, vLLM, or Ollama (`http://localhost:11434/v1`, no key) |
+| `mock` | nothing | Offline and deterministic. For tests, demos and trying the UI without a key | Resumes are sent to the server and Google Gemini; nothing is stored.
+
+### Your own OpenRouter key (Preferences)
+
+Open **Preferences**, paste an OpenRouter key (`sk-or-v1-...`), press **Test key** (one tiny real call; shows Pass with
+the model and latency, or Fail with the reason: rejected key, no credits, rate limit), then **Save preferences**.
+The key is kept in this browser's localStorage and sent only to this app's API in the `X-LLM-Key` header. The server
+uses it for that one request (always via OpenRouter, whatever `LLM_PROVIDER` says), never stores or logs it, and never
+echoes it back. With no key in the browser, the server's own provider and key are used. Set `ALLOW_CLIENT_KEYS=false`
+to refuse user keys. `POST /api/llm/test` is the endpoint behind the button.
 
 ## Run locally
 
@@ -25,15 +58,33 @@ npm run dev
 ## Tests
 
 ```sh
-cd backend && uv run pytest      # guard, Gemini client (mocked transport), routes
+cd backend && uv run pytest      # guard, providers (mocked transport), mock LLM, outreach, routes
 npm test && npm run typecheck && npm run build
+
+# Live end-to-end run that also rewrites demo/role-pack-sample.zip (no key needed):
+cd backend && LLM_PROVIDER=mock uv run uvicorn app.main:app --port 8000   # terminal 1
+DEMO_API=http://127.0.0.1:8000 npm run demo:pack                         # terminal 2
 ```
 
 ## API (JSON; errors are `{"error": {"kind", "message"}}`)
 
-`GET /api/health`, `POST /api/resume/structure`, `POST /api/jd/analyze`, `POST /api/requirements/fit`,
-`POST /api/analyze` (P1+P2 in parallel, then P3), `POST /api/fix/rewrite` (P4 + guard + one retry).
-Gemini endpoints are rate limited per IP (`RATE_LIMIT_PER_MINUTE`, default 20). Models are validated against `ALLOWED_MODELS`.
+`GET /api/health` (status, version, provider, models), `POST /api/llm/test` (key check), `POST /api/resume/structure`, `POST /api/jd/analyze`, `POST /api/requirements/fit`,
+`POST /api/analyze` (P1+P2 in parallel, then P3), `POST /api/fix/rewrite` (P4 + guard + one retry),
+`POST /api/outreach` (P5 + outreach guard + one retry, then an honest template; returns `source: "ai" | "template"`).
+AI endpoints are rate limited per IP (`RATE_LIMIT_PER_MINUTE`, default 20). Models are validated against `ALLOWED_MODELS`.
+
+## Deploy on nova (Docker)
+
+One container serves the API and the built frontend from the same origin, bound to `127.0.0.1:8250` only:
+
+```sh
+# on nova, in a checkout of this repo
+cp deploy/nova/.env.example deploy/nova/.env      # optional server key: OPENROUTER_API_KEY=...
+docker compose -f deploy/nova/docker-compose.yml up -d --build
+curl -s http://127.0.0.1:8250/api/health
+```
+
+From a laptop: `ssh -L 8250:127.0.0.1:8250 nova`, then open http://127.0.0.1:8250 and add a key in Preferences.
 
 ## Deploy on Render
 

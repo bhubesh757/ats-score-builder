@@ -1,0 +1,33 @@
+RIYA SEN
+Associate Software Engineer
+Pune, India  ·  riya.sen@example.com  ·  +91 90000 12345  ·  github.com/riyasen-demo
+
+SUMMARY
+Software engineer with 1 year of experience automating operations work with Python and PowerShell. I build small tools that cut manual effort for support teams and keep production jobs healthy.
+
+SKILLS
+Languages: Python, PowerShell, SQL, Bash
+Platforms: Linux, Docker, Azure, ServiceNow
+Tools: Git, Grafana, FastAPI, pytest
+
+EXPERIENCE
+Associate Software Engineer  ·  Lumen Grid Systems  ·  Jan 2026 — Present
+• Wrote Python scripts that restart failed batch jobs and post a status email, saving the support team 15 hours a month
+• Built a FastAPI service that pulls incident tickets from ServiceNow and suggests a runbook step for each one
+• Added Grafana dashboards and alerts for 40 scheduled jobs, so failures are seen within 10 minutes
+• Worked with 3 teams to write root cause analysis notes after major incidents
+
+Software Engineer Intern  ·  Kestrel Retail Tech  ·  Jun 2024 — Dec 2024
+• Built REST APIs in Python for an inventory dashboard used by 2 store teams
+• Wrote unit tests with pytest that raised coverage of the API module to 80%
+
+PROJECTS
+Log Lens (Python, FastAPI, Docker)
+• Small RAG assistant that answers questions about application logs using an open-source LLM and a vector database
+
+EDUCATION
+MCA  ·  Example Institute of Technology  ·  2022 — 2024  ·  CGPA 8.2
+BCA  ·  Example College of Science  ·  2019 — 2022
+
+CERTIFICATIONS
+• Microsoft Certified: Azure Fundamentals

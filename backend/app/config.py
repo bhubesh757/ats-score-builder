@@ -1,10 +1,12 @@
 from functools import lru_cache
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-DEFAULT_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
+VERSION = "0.2.0"
+
+DEFAULT_MODELS = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
 
 
 def _split(v):
@@ -22,6 +24,9 @@ def _split(v):
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    # Which LLM answers the prompts: "gemini" (default), "openrouter" (Gemini through OpenRouter), "openai" (any
+    # OpenAI-compatible API, e.g. OpenAI, Groq, Ollama at http://localhost:11434/v1) or "mock" (offline, no key).
+    LLM_PROVIDER: Literal["gemini", "openrouter", "openai", "mock"] = "gemini"
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.8-flash"
     ALLOWED_MODELS: Annotated[list[str], NoDecode] = DEFAULT_MODELS
@@ -30,6 +35,16 @@ class Settings(BaseSettings):
     RATE_LIMIT_PER_MINUTE: int = 20
     MAX_BODY_BYTES: int = 1_000_000
     GEMINI_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta/models"
+    OPENAI_API_KEY: str = ""  # may stay empty for a local server such as Ollama
+    OPENAI_BASE_URL: str = "https://api.openai.com/v1"
+    OPENAI_MODEL: str = "gpt-4o-mini"
+    # OpenRouter: model ids are "google/" + a name from ALLOWED_MODELS. The key may come from this env var or,
+    # when ALLOW_CLIENT_KEYS is on, from the user's own key sent per request in the X-LLM-Key header (never stored).
+    OPENROUTER_API_KEY: str = ""
+    OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
+    ALLOW_CLIENT_KEYS: bool = True
+    # Folder with the built frontend (index.html). Empty: API only.
+    STATIC_DIR: str = ""
 
     @field_validator("ALLOWED_MODELS", "CORS_ORIGINS", mode="before")
     @classmethod

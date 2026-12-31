@@ -121,8 +121,14 @@ class GeminiClient:
             },
         }
 
-    async def generate_json(self, *, system: str, prompt: str, json_schema: dict, model_cls: type[T]) -> T:
-        """Call Gemini in JSON mode and validate with pydantic; retries once with the validation error appended."""
+    async def generate_json(
+        self, *, system: str, prompt: str, json_schema: dict, model_cls: type[T],
+        task: str = "", inputs: dict | None = None,
+    ) -> T:
+        """Call Gemini in JSON mode and validate with pydantic; retries once with the validation error appended.
+
+        `task` and `inputs` are only used by the offline mock provider (app/mock_llm.py); real providers ignore them.
+        """
         if not self.api_key:
             raise GeminiError("no_key", "Server is not configured: GEMINI_API_KEY is missing.")
         schema_key = "responseJsonSchema"

@@ -169,3 +169,32 @@ body,button,input,textarea,select{font-family:'Inter',sans-serif}
 .app-shell[data-theme='dark'] .save-button{background:#568761}
 .app-shell[data-theme='dark'] .toast{background:#1e2a21;border-color:#3b4d3e;color:#d0ddd1;box-shadow:0 8px 28px #0007}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+
+/* role pack: OA estimate, outreach drafts, zip */
+.role-pack{border-top:1px solid #edf0eb;margin-top:14px;padding-top:4px}
+.chance-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:9px}
+.chance-cell{border:1px solid #e9ede7;border-radius:8px;padding:9px;display:flex;flex-direction:column;gap:3px}
+.chance-cell span{font-size:8px;color:#8a9288;letter-spacing:.4px}
+.chance-cell b{font:700 17px/1.1 'Manrope',sans-serif;color:#3f6a4a;letter-spacing:-.4px}
+.chance-cell small{font-size:8px;color:#94998f}
+.chance-reasons{margin:8px 0}
+.chance-reasons p{display:flex;gap:5px;align-items:flex-start;margin:3px 0;font-size:8px;line-height:1.4;color:#7c857a}
+.chance-reasons .helps svg{color:#6c9873;flex:0 0 auto;margin-top:1px}
+.chance-reasons .hurts svg{color:#c09257;flex:0 0 auto;margin-top:1px}
+.outreach-fields{display:grid;grid-template-columns:1fr 1fr;column-gap:10px}
+.outreach-fields .modal-label{margin-top:10px}
+.outreach-fields .wide{grid-column:1/-1}
+.drafts{margin-top:12px;display:flex;flex-direction:column;gap:4px}
+.drafts .field-label{margin:8px 0 3px}
+.drafts .field-label span.over{color:#b25f52;font-weight:700}
+.draft-subject{border:1px solid #e7ebe5;background:#fdfdfc;border-radius:7px;padding:8px 10px;color:#5b665c;font-size:10px;outline:none}
+.draft-box{height:150px}
+.draft-box.short{height:70px}
+.draft-note{font-size:8px;color:#a87a38;background:#fbf2e4;border-radius:5px;padding:6px 8px;margin:0}
+.app-shell[data-theme='dark'] .chance-cell,.app-shell[data-theme='dark'] .role-pack{border-color:#2d3a31}
+.app-shell[data-theme='dark'] .chance-cell b{color:#a8d4b0}
+.app-shell[data-theme='dark'] .draft-subject{background:#151c17;border-color:#2d3a31;color:#dfe8e1}
+@media(max-width:720px){.chance-grid,.outreach-fields{grid-template-columns:1fr}}
+.role-pack{grid-column:1/-1}
+.key-test-row{display:flex;align-items:center;gap:10px;margin-top:9px}.key-test-row .cancel-button:disabled{opacity:.6;cursor:wait}.key-test{font-size:9px;line-height:1.4;color:#7f897d}.key-test.pass{color:#3f7a50}.key-test.fail{color:#b25f52}
+.app-shell[data-theme='dark'] .key-test.pass{color:#8fd19e}.app-shell[data-theme='dark'] .key-test.fail{color:#f0a195}

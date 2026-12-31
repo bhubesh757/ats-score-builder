@@ -2,11 +2,13 @@ import React, { useMemo, useRef, useState } from 'react'
 import {
   ArrowDownToLine, ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronDown,
   CircleHelp, FileText, FileUp, Gauge, Info, LockKeyhole, Moon, MoreHorizontal,
-  RotateCcw, Settings2, ShieldCheck, Sparkles, X,
+  Mail, PackageOpen, RotateCcw, Settings2, ShieldCheck, Sparkles, X,
   Sun,
 } from 'lucide-react'
-import { MODEL_OPTIONS, ApiError } from './api/client'
-import { fix as runFix, analyze, type AnalysisState } from './pipeline'
+import { MODEL_OPTIONS, ApiError, apiTestKey } from './api/client'
+import { fix as runFix, analyze, outreach as runOutreach, rolePack, type AnalysisState } from './pipeline'
+import type { Outreach } from './ai/schemas'
+import { estimateChances } from './estimate/oa'
 import type { FixResult } from './fix/fixer'
 import { diffLines, resumeToText } from './lib/resumeText'
 import { loadSettings, loadTheme, saveSettings, saveTheme, type Theme } from './lib/storage'
@@ -33,7 +35,7 @@ function App() {
   const [resumeName, setResumeName] = useState('Sample_Resume.txt')
   const [analysis, setAnalysis] = useState<AnalysisState | null>(null)
   const [fixResult, setFixResult] = useState<FixResult | null>(null)
-  const [busy, setBusy] = useState<'' | 'parsing' | 'scoring' | 'fixing'>('')
+  const [busy, setBusy] = useState<'' | 'parsing' | 'scoring' | 'fixing' | 'drafting'>('')
   const [progress, setProgress] = useState('')
   const [activeTab, setActiveTab] = useState('Diff')
   const [checkedGaps, setCheckedGaps] = useState<string[]>([])
@@ -42,6 +44,12 @@ function App() {
   const [initial] = useState(loadSettings)
   const [target, setTarget] = useState(initial.target)
   const [model, setModel] = useState(initial.model)
+  const [apiKey, setApiKey] = useState(initial.apiKey ?? '')
+  const [keyTest, setKeyTest] = useState<{ state: '' | 'testing' | 'pass' | 'fail'; message: string }>({ state: '', message: '' })
+  const [company, setCompany] = useState('')
+  const [referrer, setReferrer] = useState('')
+  const [jobUrl, setJobUrl] = useState('')
+  const [drafts, setDrafts] = useState<Outreach | null>(null)
   const [toast, setToast] = useState('')
   const [toastError, setToastError] = useState(false)
   const [theme, setTheme] = useState<Theme>(loadTheme)
@@ -69,9 +77,10 @@ function App() {
     const re = new RegExp(`(${kws.map(escapeRe).join('|')})`, 'gi')
     return text.split(re).map((t, i) => ({ t, hit: i % 2 === 1 }))
   }, [fixResult])
+  const estimate = useMemo(() => (analysis && report ? estimateChances(report, analysis.jd) : null), [analysis, report])
   const ringStyle = { '--progress': `${finalScore * 3.6}deg` } as React.CSSProperties
   const jdReqs = (analysis?.jd.mustHave ?? []).filter((m) => m.length <= 40).slice(0, 8)
-  const currentSettings = () => ({ model, target })
+  const currentSettings = () => ({ model, target, apiKey })
 
   function notify(message: string, isError = false) {
     setToast(message)
@@ -84,6 +93,7 @@ function App() {
     setAnalysis(null)
     setFixResult(null)
     setCheckedGaps([])
+    setDrafts(null)
   }
 
   async function runScore() {
@@ -98,6 +108,8 @@ function App() {
       setAnalysis(state)
       setFixResult(null)
       setCheckedGaps([])
+      setDrafts(null)
+      setCompany(state.jd.company ?? '')
       notify('Your match report is ready.')
     } catch (e) {
       notify(errorMessage(e), true)
@@ -112,6 +124,7 @@ function App() {
     try {
       const result = await runFix(analysis, ticked, currentSettings(), setProgress)
       setFixResult(result)
+      setDrafts(null)
       setActiveTab('Diff')
       if (result.error) notify(result.error, true)
       else notify(`Score ${result.before} \u2192 ${result.after}. Your honest rewrite is ready to review.`)
@@ -139,8 +152,18 @@ function App() {
     }
   }
 
+  async function testKey() {
+    setKeyTest({ state: 'testing', message: 'Testing the key with one small request…' })
+    try {
+      const r = await apiTestKey({ model, apiKey })
+      setKeyTest({ state: 'pass', message: `Pass. ${r.keySource === 'user' ? 'Your key' : 'The server key'} works with ${r.model} (${r.latencyMs} ms).` })
+    } catch (e) {
+      setKeyTest({ state: 'fail', message: `Fail. ${errorMessage(e)}` })
+    }
+  }
+
   function save() {
-    saveSettings({ model, target })
+    saveSettings({ model, target, apiKey })
     setSettingsOpen(false)
     notify('Settings saved in this browser.')
   }
@@ -162,6 +185,41 @@ function App() {
     link.click()
     URL.revokeObjectURL(url)
     setMenuOpen(false)
+  }
+
+  async function draftOutreach() {
+    if (!analysis) return
+    setBusy('drafting')
+    try {
+      const o = await runOutreach(analysis, fixResult, { company: company.trim() || undefined, referrerName: referrer.trim() || undefined, jobUrl: jobUrl.trim() || undefined }, currentSettings())
+      setDrafts(o)
+      notify(o.source === 'ai' ? 'Drafts are ready. Edit them before you send them yourself.' : 'The AI drafts did not pass the honesty check, so a plain template was used.')
+    } catch (e) {
+      notify(errorMessage(e), true)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  function editDraft(patch: Partial<Omit<Outreach, 'referralEmail'>> & { subject?: string; body?: string }) {
+    setDrafts((d) => {
+      if (!d) return d
+      const { subject, body, ...rest } = patch
+      return { ...d, ...rest, referralEmail: { subject: subject ?? d.referralEmail.subject, body: body ?? d.referralEmail.body } }
+    })
+  }
+
+  function downloadPack() {
+    if (!analysis) return
+    const pack = rolePack(analysis, fixResult, drafts, { company: company.trim() || undefined, jobUrl: jobUrl.trim() || undefined })
+    const url = URL.createObjectURL(new Blob([pack.bytes as BlobPart], { type: 'application/zip' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = pack.fileName
+    link.click()
+    URL.revokeObjectURL(url)
+    setMenuOpen(false)
+    notify(drafts ? `Saved ${pack.fileName}.` : `Saved ${pack.fileName}. Draft the messages first to include them.`)
   }
 
   function reFix() {
@@ -267,7 +325,7 @@ function App() {
               <div className="requirement-pills">{analysis?.jd.yearsRequired ? <span>{analysis.jd.yearsRequired}+ years</span> : null}{jdReqs.map((r) => <span key={r}>{r}</span>)}</div>
             </div>
             <button className="score-button" onClick={() => void runScore()} disabled={busy !== ''}><Sparkles size={16} /> {busy === 'scoring' ? 'Analysing…' : scored ? 'Update match score' : 'Score my resume'} <ArrowRight size={16} /></button>
-            <p className="privacy-copy"><LockKeyhole size={13} /> Your resume is sent to our server and Google Gemini to analyse it. Nothing is stored.</p>
+            <p className="privacy-copy"><LockKeyhole size={13} /> Your resume is sent to our server and Google Gemini (through OpenRouter when you add a key) to analyse it. Nothing is stored.</p>
           </article>
 
           <article className="panel result-panel">
@@ -275,7 +333,7 @@ function App() {
               <div className="panel-step">03</div>
               <div className="result-title"><h2>Your match report</h2><p>{fixResult ? `Updated after your honest rewrite (was ${fixResult.before})` : busy === 'scoring' ? (progress || 'Analysing…') : 'A guide to help you focus your next edits'}</p></div>
               <button className="more-button" onClick={() => setMenuOpen(!menuOpen)} aria-label="More report actions"><MoreHorizontal size={19} /></button>
-              {menuOpen && <div className="action-menu"><button onClick={downloadResume}><ArrowDownToLine size={15} /> Download resume text</button><button onClick={() => window.print()}><FileText size={15} /> Print report</button></div>}
+              {menuOpen && <div className="action-menu"><button onClick={downloadResume}><ArrowDownToLine size={15} /> Download resume text</button>{scored && <button onClick={downloadPack}><PackageOpen size={15} /> Download role pack (.zip)</button>}<button onClick={() => window.print()}><FileText size={15} /> Print report</button></div>}
             </div>
             <div className="score-overview">
               <div className={`score-ring ${scoreTone}`} style={ringStyle}><div className="ring-center"><strong>{report ? finalScore : '–'}</strong><span>out of 100</span></div></div>
@@ -306,12 +364,41 @@ function App() {
               {activeTab === 'Preview' && <div className="preview-content"><p style={{ whiteSpace: 'pre-wrap' }}>{previewParts.map((p, i) => p.hit ? <mark key={i}>{p.t}</mark> : <React.Fragment key={i}>{p.t}</React.Fragment>)}</p><button className="download-link" onClick={downloadResume}><ArrowDownToLine size={14} /> Download revised resume</button></div>}
               {activeTab === 'Gaps' && <div className="gaps-content"><p>Only confirm skills you genuinely have. They’ll be included if you re-fix.</p>{tickable.map((item) => <label className="gap-item" key={item.term}><input type="checkbox" checked={checkedGaps.includes(item.term)} onChange={() => setCheckedGaps((prev) => prev.includes(item.term) ? prev.filter((x) => x !== item.term) : [...prev, item.term])} /><span><b>{item.term}</b><small>I really have this. {item.reason}</small></span><em>+{item.points}</em></label>)}{otherGaps.map((item) => <div className="gap-item" key={`${item.kind}-${item.term}`}><span><b>{item.term}</b><small>{item.reason}</small></span>{item.points ? <em>+{item.points}</em> : null}</div>)}{!tickable.length && !otherGaps.length && <p>No gaps left. Nice work.</p>}<button className="refix-button" onClick={reFix} disabled={!checkedGaps.length || busy !== ''}>{busy === 'fixing' ? 'Re-fixing…' : 'Re-fix with confirmed skills'} <ArrowRight size={14} /></button></div>}
             </div>}
+            {analysis && estimate && <div className="role-pack" id="role-pack">
+              <div className="breakdown-head"><span className="section-label">SHORTLIST AND OA CHANCE</span><span className="muted-count">estimate</span></div>
+              <div className="chance-grid">
+                <div className="chance-cell"><span>Shortlisted</span><b>{estimate.shortlist.low}–{estimate.shortlist.high}%</b><small>{estimate.shortlist.band} · {estimate.withReferral.shortlist.low}–{estimate.withReferral.shortlist.high}% with a referral</small></div>
+                <div className="chance-cell"><span>Online assessment</span><b>{estimate.oa.low}–{estimate.oa.high}%</b><small>{estimate.oa.band} · {estimate.withReferral.oa.low}–{estimate.withReferral.oa.high}% with a referral</small></div>
+              </div>
+              <div className="chance-reasons">{estimate.helps.map((h) => <p key={h} className="helps"><Check size={11} /> {h}</p>)}{estimate.hurts.map((h) => <p key={h} className="hurts"><Info size={11} /> {h}</p>)}</div>
+              <div className="score-disclaimer"><Info size={14} /><span>{estimate.label}</span></div>
+
+              <div className="breakdown-head"><span className="section-label">REFERRAL EMAIL AND LINKEDIN</span><span className="muted-count">drafts only, never sent</span></div>
+              <div className="outreach-fields">
+                <label className="modal-label">COMPANY<input value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Company name" maxLength={120} /></label>
+                <label className="modal-label">REFERRER<input value={referrer} onChange={(e) => setReferrer(e.target.value)} placeholder="Their name (optional)" maxLength={80} /></label>
+                <label className="modal-label wide">JOB LINK<input value={jobUrl} onChange={(e) => setJobUrl(e.target.value)} placeholder="https://… (optional)" maxLength={500} /></label>
+              </div>
+              <button className="refix-button" onClick={() => void draftOutreach()} disabled={busy !== ''}><Mail size={13} /> {busy === 'drafting' ? 'Drafting…' : drafts ? 'Draft again' : 'Draft referral messages'}</button>
+              {drafts && <div className="drafts">
+                {drafts.source === 'template' && <p className="draft-note">The AI drafts added facts that are not in your resume, so a plain template is shown instead.</p>}
+                <label className="field-label">EMAIL SUBJECT</label>
+                <input className="draft-subject" value={drafts.referralEmail.subject} onChange={(e) => editDraft({ subject: e.target.value })} />
+                <label className="field-label">REFERRAL EMAIL</label>
+                <textarea className="jd-input draft-box" value={drafts.referralEmail.body} onChange={(e) => editDraft({ body: e.target.value })} />
+                <label className="field-label">LINKEDIN CONNECTION NOTE <span className={drafts.linkedinNote.length > 300 ? 'over' : ''}>{drafts.linkedinNote.length} / 300</span></label>
+                <textarea className="jd-input draft-box short" value={drafts.linkedinNote} onChange={(e) => editDraft({ linkedinNote: e.target.value })} />
+                <label className="field-label">LINKEDIN MESSAGE</label>
+                <textarea className="jd-input draft-box" value={drafts.linkedinMessage} onChange={(e) => editDraft({ linkedinMessage: e.target.value })} />
+              </div>}
+              <button className="score-button" onClick={downloadPack} disabled={busy !== ''}><PackageOpen size={16} /> Download role pack (.zip) <ArrowRight size={16} /></button>
+            </div>}
           </article>
         </section>
         <footer className="page-footer"><span>Made for honest, human job searches.</span><span>Kindred <i>·</i> Your work, in your words.</span></footer>
       </main>
 
-      {settingsOpen && <div className="modal-backdrop" onClick={(event) => event.target === event.currentTarget && setSettingsOpen(false)}><section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div className="modal-head"><div><div className="eyebrow"><span className="eyebrow-line" /> PREFERENCES</div><h2 id="settings-title">Make it yours.</h2><p>Adjust how your match report works.</p></div><button className="icon-button" onClick={() => setSettingsOpen(false)} aria-label="Close settings"><X size={18} /></button></div><label className="modal-label">MODEL<select value={model} onChange={(event) => setModel(event.target.value)}>{(MODEL_OPTIONS.includes(model as never) ? MODEL_OPTIONS : [model, ...MODEL_OPTIONS]).map((m) => <option key={m}>{m}</option>)}</select></label><label className="modal-label">TARGET SCORE <div className="target-control"><input type="range" min="50" max="95" step="5" value={target} onChange={(event) => setTarget(Number(event.target.value))} /><b>{target}</b></div></label><div className="modal-privacy"><ShieldCheck size={16} /><span><b>Your resume stays yours.</b> Your resume is sent to our server and Google Gemini to analyse it. Nothing is stored.</span></div><div className="modal-actions"><button className="cancel-button" onClick={() => setSettingsOpen(false)}>Cancel</button><button className="save-button" onClick={save}>Save preferences <ArrowRight size={15} /></button></div></section></div>}
+      {settingsOpen && <div className="modal-backdrop" onClick={(event) => event.target === event.currentTarget && setSettingsOpen(false)}><section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div className="modal-head"><div><div className="eyebrow"><span className="eyebrow-line" /> PREFERENCES</div><h2 id="settings-title">Make it yours.</h2><p>Adjust how your match report works.</p></div><button className="icon-button" onClick={() => setSettingsOpen(false)} aria-label="Close settings"><X size={18} /></button></div><label className="modal-label">MODEL<select value={model} onChange={(event) => setModel(event.target.value)}>{(MODEL_OPTIONS.includes(model as never) ? MODEL_OPTIONS : [model, ...MODEL_OPTIONS]).map((m) => <option key={m}>{m}</option>)}</select></label><label className="modal-label">OPENROUTER API KEY <span>optional when the server has its own key</span><input type="password" autoComplete="off" spellCheck={false} placeholder="sk-or-v1-…" value={apiKey} onChange={(event) => { setApiKey(event.target.value); setKeyTest({ state: '', message: '' }) }} /></label><div className="key-test-row"><button type="button" className="cancel-button" onClick={testKey} disabled={keyTest.state === 'testing'}>{keyTest.state === 'testing' ? 'Testing…' : 'Test key'}</button>{keyTest.message && <span className={`key-test ${keyTest.state}`} role="status">{keyTest.message}</span>}</div><p className="modal-hint">Your key stays in this browser and is sent only to this app's server, which uses it for your request and does not store it.</p><label className="modal-label">TARGET SCORE <div className="target-control"><input type="range" min="50" max="95" step="5" value={target} onChange={(event) => setTarget(Number(event.target.value))} /><b>{target}</b></div></label><div className="modal-privacy"><ShieldCheck size={16} /><span><b>Your resume stays yours.</b> Your resume is sent to our server and Google Gemini (through OpenRouter when you add a key) to analyse it. Nothing is stored.</span></div><div className="modal-actions"><button className="cancel-button" onClick={() => setSettingsOpen(false)}>Cancel</button><button className="save-button" onClick={save}>Save preferences <ArrowRight size={15} /></button></div></section></div>}
       {toast && <div className="toast" role="status" style={toastError ? { background: '#7a2e2e', color: '#fff' } : undefined}><CheckCircle2 size={16} />{toast}</div>}
     </div>
   )

@@ -10,4 +10,16 @@ if (typeof proto.toHex !== 'function') {
     writable: true,
   })
 }
+
+/** pdfjs-dist 6 also calls Promise.try (ES2025), missing in Node < 23 and Safari < 18.2. */
+const P = Promise as unknown as { try?: unknown }
+if (typeof P.try !== 'function') {
+  Object.defineProperty(Promise, 'try', {
+    value<T>(fn: (...a: unknown[]) => T | PromiseLike<T>, ...args: unknown[]): Promise<T> {
+      return new Promise<T>((resolve) => resolve(fn(...args)))
+    },
+    configurable: true,
+    writable: true,
+  })
+}
 export {}

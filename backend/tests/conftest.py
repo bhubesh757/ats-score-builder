@@ -82,6 +82,7 @@ def classify(prompt: str) -> str:
         ("From this job description extract", "P2"),
         ("For each must-have in JD.mustHave", "P3"),
         ("Rewrite the resume JSON to better match this JD", "P4"),
+        ("Write three short outreach drafts", "P5"),
     ]:
         if marker in prompt:
             return kind
@@ -91,9 +92,10 @@ def classify(prompt: str) -> str:
 class FakeGemini:
     """httpx MockTransport handler that answers each prompt kind and records every call."""
 
-    def __init__(self, resume=None, jd=None, fit=None, rewrites=None):
+    def __init__(self, resume=None, jd=None, fit=None, rewrites=None, outreach=None):
         self.resume, self.jd, self.fit = resume or STRONG, jd or JD_DATA, fit or FIT_DATA
         self.rewrites = list(rewrites or [])
+        self.outreach = list(outreach or [])
         self.calls: list[tuple[str, httpx.Request, str]] = []
         self.transport = httpx.MockTransport(self.handle)
 
@@ -109,6 +111,8 @@ class FakeGemini:
             return envelope(self.fit)
         if kind == "P4":
             return envelope(self.rewrites.pop(0))
+        if kind == "P5":
+            return envelope(self.outreach.pop(0))
         return httpx.Response(400, json={"error": {"message": "unknown"}})
 
     def count(self, kind: str) -> int:

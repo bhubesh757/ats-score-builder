@@ -1,8 +1,9 @@
 import { DEFAULT_MODEL } from '../api/client'
 
-export interface Settings { model: string; target: number }
+/** apiKey: the user's own OpenRouter key. Kept only in this browser and sent only to our API, per request. */
+export interface Settings { model: string; target: number; apiKey?: string }
 
-const K = { model: 'kindred-model', target: 'kindred-target' }
+const K = { model: 'kindred-model', target: 'kindred-target', apiKey: 'kindred-openrouter-key' }
 const THEME_KEY = 'kindred-theme'
 
 export type Theme = 'light' | 'dark'
@@ -20,12 +21,14 @@ export function loadSettings(): Settings {
   return {
     model: get(K.model) ?? DEFAULT_MODEL,
     target: Number.isFinite(t) && t >= 50 && t <= 100 ? t : 80,
+    apiKey: get(K.apiKey) ?? '',
   }
 }
 
 export function saveSettings(s: Settings) {
   set(K.model, s.model)
   set(K.target, String(s.target))
+  set(K.apiKey, s.apiKey?.trim() ? s.apiKey.trim() : null)
 }
 
 export function loadTheme(): Theme {

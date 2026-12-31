@@ -9,7 +9,9 @@ TEXT = "Priya Raman\nBackend Software Engineer SECRET-RESUME-TEXT"
 
 def test_health(client):
     r = client.get("/api/health")
-    assert r.status_code == 200 and r.json() == {"status": "ok", "configured": True}
+    body = r.json()
+    assert r.status_code == 200 and body["status"] == "ok" and body["configured"] is True and body["provider"] == "gemini"
+    assert body["clientKeys"] is True and body["defaultModel"] in body["models"]
 
 
 def test_resume_structure(client, fake):

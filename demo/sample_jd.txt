@@ -1,0 +1,22 @@
+Site Reliability Engineer I, AI Platform
+Northwind Cloud (made-up company for the demo), Bengaluru
+
+We're looking for a Site Reliability Engineer to keep our AI platform fast and reliable. You'll automate operations, improve observability and help the team respond to incidents.
+
+What you'll do
+• Automate operational tasks with Python and Bash
+• Build monitoring and alerting with Prometheus and Grafana
+• Take part in on-call and lead root cause analysis after incidents
+• Run services on Kubernetes and Docker in AWS
+• Support LLM and RAG services used by product teams
+
+What we're looking for
+• 1-3 years of experience in SRE, DevOps or software engineering
+• Strong Python and Linux skills
+• Experience with Docker and CI/CD
+• Hands-on monitoring and alerting experience
+• Understanding of incident management
+
+Nice to have
+• Kubernetes and Terraform
+• Experience with LLM, RAG or vector database projects

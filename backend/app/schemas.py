@@ -136,6 +136,25 @@ class JdReq(_Req):
     jdText: str = Field(min_length=1, max_length=MAX_TEXT)
 
 
+class TestKeyReq(_Req):
+    pass
+
+
+class Ping(BaseModel):
+    ok: bool
+
+
+PING_JSON_SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
+
+
+class TestKeyResp(BaseModel):
+    ok: bool
+    provider: str
+    model: str
+    keySource: str
+    latencyMs: int
+
+
 class AnalyzeReq(_Req):
     resumeText: str = Field(min_length=1, max_length=MAX_TEXT)
     jdText: str = Field(min_length=1, max_length=MAX_TEXT)
@@ -245,4 +264,41 @@ FIT_JSON_SCHEMA: JS = _o({
 FIXER_JSON_SCHEMA: JS = _o({
     "resume": RESUME_JSON_SCHEMA,
     "changes": _a(_o({"field": _s(), "before": _s(), "after": _s(), "reason": _s()})),
+})
+
+
+# ---------- outreach (P5): referral email + LinkedIn drafts ----------
+
+LINKEDIN_NOTE_MAX = 300  # LinkedIn's limit for a connection-request note
+
+
+class EmailDraft(BaseModel):
+    subject: Str = ""
+    body: Str = ""
+
+
+class Outreach(BaseModel):
+    referralEmail: EmailDraft = EmailDraft()
+    linkedinNote: Str = ""
+    linkedinMessage: Str = ""
+
+
+class OutreachReq(_Req):
+    resume: Resume
+    jd: JD
+    company: str | None = Field(default=None, max_length=120)
+    referrerName: str | None = Field(default=None, max_length=80)
+    jobUrl: str | None = Field(default=None, max_length=500)
+    jobId: str | None = Field(default=None, max_length=80)
+
+
+class OutreachResp(Outreach):
+    guard: Guard
+    source: Literal["ai", "template"]
+
+
+OUTREACH_JSON_SCHEMA: JS = _o({
+    "referralEmail": _o({"subject": _s(), "body": _s()}),
+    "linkedinNote": _s(),
+    "linkedinMessage": _s(),
 })

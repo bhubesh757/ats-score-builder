@@ -1,4 +1,4 @@
-import type { JD, Resume, RewriteResult } from '../../src/ai/schemas'
+import type { JD, Outreach, Resume, RewriteResult } from '../../src/ai/schemas'
 
 export interface MockCall { path: string; headers: Record<string, string>; body: Record<string, any> }
 
@@ -10,12 +10,14 @@ const json = (payload: unknown, status = 200) =>
  * - POST /api/analyze          -> the resume whose text matches, the JD, and a fit computed like the real P3 would.
  * - POST /api/requirements/fit -> "met" when the resume JSON mentions the must-have, else "not_met".
  * - POST /api/fix/rewrite      -> `rewrite(body, n)` (the server-side guard result is part of its return value).
+ * - POST /api/outreach         -> `outreach(body)`.
  */
 export function makeBackendFetch(opts: {
   resumes: { text: string; resume: Resume }[]
   jd: JD
   rewrite?: (body: Record<string, any>, n: number) => RewriteResult
   titleDomainRelevance?: number
+  outreach?: (body: Record<string, any>) => Outreach
 }) {
   const calls: MockCall[] = []
   let rewrites = 0
@@ -42,6 +44,10 @@ export function makeBackendFetch(opts: {
       rewrites++
       if (!opts.rewrite) return json({ error: { kind: 'server', message: 'mock: rewrite not configured' } }, 500)
       return json(opts.rewrite(body, rewrites))
+    }
+    if (path.endsWith('/api/outreach')) {
+      if (!opts.outreach) return json({ error: { kind: 'server', message: 'mock: outreach not configured' } }, 500)
+      return json(opts.outreach(body))
     }
     return json({ error: { kind: 'not_found', message: 'no such route' } }, 404)
   }

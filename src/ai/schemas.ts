@@ -69,3 +69,13 @@ export type RewriteResult = z.infer<typeof RewriteResultSchema>
 
 export const AnalyzeResultSchema = z.object({ resume: ResumeSchema, jd: JDSchema, fit: FitSchema })
 export type AnalyzeResult = z.infer<typeof AnalyzeResultSchema>
+
+/** Response of POST /api/outreach: drafts only, the app never sends them. */
+export const OutreachSchema = z.object({
+  referralEmail: z.object({ subject: str, body: str }),
+  linkedinNote: str,
+  linkedinMessage: str,
+  guard: GuardSchema,
+  source: z.enum(['ai', 'template']),
+})
+export type Outreach = z.infer<typeof OutreachSchema>
