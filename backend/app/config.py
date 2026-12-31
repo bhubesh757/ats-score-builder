@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 DEFAULT_MODELS = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
 
@@ -43,6 +43,17 @@ class Settings(BaseSettings):
     OPENROUTER_API_KEY: str = ""
     OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
     ALLOW_CLIENT_KEYS: bool = True
+    # Optional server keys for the other providers users can pick in Preferences (X-LLM-Provider). A user's own key
+    # (header or saved) always wins; with only a server key, models are limited to the provider's curated list.
+    ANTHROPIC_API_KEY: str = ""
+    GROQ_API_KEY: str = ""
+    MISTRAL_API_KEY: str = ""
+    DEEPSEEK_API_KEY: str = ""
+    XAI_API_KEY: str = ""
+    TOGETHER_API_KEY: str = ""
+    # Local Ollama (OpenAI-compatible, no key), e.g. http://localhost:11434/v1. Empty: Ollama is not offered.
+    OLLAMA_BASE_URL: str = ""
+    OLLAMA_MODEL: str = "llama3.2"
     # Folder with the built frontend (index.html). Empty: API only.
     STATIC_DIR: str = ""
     # PostgreSQL for settings, role pack history and the usage log. Empty: storage endpoints answer 503.

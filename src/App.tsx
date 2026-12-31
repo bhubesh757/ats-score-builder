@@ -2,19 +2,23 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDownToLine, ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronDown,
   CircleHelp, FileText, History, Trash2, FileUp, Gauge, Info, LockKeyhole, Moon, MoreHorizontal,
-  Mail, PackageOpen, RotateCcw, Settings2, ShieldCheck, Sparkles, X,
+  Mail, PackageOpen, PencilLine, RotateCcw, Settings2, ShieldCheck, Sparkles, X,
   Sun,
 } from 'lucide-react'
 import {
-  MODEL_OPTIONS, ApiError, apiGetSettings, apiHistoryAdd, apiHistoryDelete, apiHistoryGet, apiHistoryList,
-  apiHistoryUpdate, apiPutSettings, apiTestKey, type HistoryItem,
+  ApiError, BUILTIN_PROVIDERS, DEFAULT_PROVIDER, apiGetSettings, apiHistoryAdd, apiHistoryDelete, apiHistoryGet, apiHistoryList,
+  apiHistoryUpdate, apiProviders, savedKeys as keysOf, type HistoryItem, type KeyState, type ProviderCatalog,
 } from './api/client'
+import { Preferences, type PrefsValue } from './components/Preferences'
+import { tailoredFiles } from './export/rolePack'
+import { tailoredFileName } from './export/resumeDoc'
 import { fix as runFix, analyze, outreach as runOutreach, rolePack, type AnalysisState } from './pipeline'
 import type { Outreach } from './ai/schemas'
 import { estimateChances } from './estimate/oa'
 import type { FixResult } from './fix/fixer'
 import { diffLines, resumeToText } from './lib/resumeText'
-import { loadSettings, loadTheme, saveSettings, saveTheme, type Theme } from './lib/storage'
+import { loadLocalKeys, loadSettings, loadTheme, migrateModel, saveTheme, type Theme } from './lib/storage'
+import { modelForProvider } from './lib/providers'
 import { ParseError, parseHealth, parseResumeFile } from './parse'
 import { CATEGORY_LABELS, type Category } from './score/weights'
 
@@ -32,6 +36,25 @@ function errorMessage(e: unknown): string {
 
 function escapeRe(s: string) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }
 
+type DownloadFormat = 'docx' | 'pdf' | 'txt' | 'md'
+const FORMATS: { id: DownloadFormat; label: string; mime: string }[] = [
+  { id: 'docx', label: 'DOCX', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+  { id: 'pdf', label: 'PDF', mime: 'application/pdf' },
+  { id: 'txt', label: 'TXT', mime: 'text/plain;charset=utf-8' },
+  { id: 'md', label: 'Markdown', mime: 'text/markdown;charset=utf-8' },
+]
+
+function saveBlob(data: BlobPart, mime: string, fileName: string) {
+  const url = URL.createObjectURL(new Blob([data], { type: mime }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 function App() {
   const [resumeText, setResumeText] = useState(startingResume)
   const [jdText, setJdText] = useState(startingJD)
@@ -46,14 +69,17 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [initial] = useState(loadSettings)
   const [target, setTarget] = useState(initial.target)
+  const [provider, setProvider] = useState<string | null>(initial.provider ?? null)
   const [model, setModel] = useState(initial.model)
-  const [apiKey, setApiKey] = useState(initial.apiKey ?? '')
+  const [localKeys, setLocalKeys] = useState<Record<string, string>>(loadLocalKeys)
+  const [catalog, setCatalog] = useState<ProviderCatalog | null>(null)
   const [serverStore, setServerStore] = useState<boolean | null>(null)
-  const [savedKey, setSavedKey] = useState<{ hasKey: boolean; keyHint: string | null }>({ hasKey: false, keyHint: null })
+  const [savedKeys, setSavedKeys] = useState<Record<string, KeyState>>({})
+  const [editedText, setEditedText] = useState<string | null>(null)
+  const [editing, setEditing] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([])
   const [historyId, setHistoryId] = useState<string | null>(null)
-  const [keyTest, setKeyTest] = useState<{ state: '' | 'testing' | 'pass' | 'fail'; message: string }>({ state: '', message: '' })
   const [company, setCompany] = useState('')
   const [referrer, setReferrer] = useState('')
   const [jobUrl, setJobUrl] = useState('')
@@ -77,18 +103,26 @@ function App() {
     () => (analysis && fixResult ? diffLines(resumeToText(analysis.resume), resumeToText(fixResult.resume)).filter((l) => l.kind !== 'same') : []),
     [analysis, fixResult],
   )
+  const aiText = useMemo(() => (fixResult ? resumeToText(fixResult.resume) : ''), [fixResult])
   const previewParts = useMemo(() => {
     if (!fixResult) return []
-    const text = resumeToText(fixResult.resume)
+    const text = editedText ?? aiText
     const kws = fixResult.report.matchedKeywords
     if (!kws.length) return [{ t: text, hit: false }]
     const re = new RegExp(`(${kws.map(escapeRe).join('|')})`, 'gi')
     return text.split(re).map((t, i) => ({ t, hit: i % 2 === 1 }))
-  }, [fixResult])
+  }, [fixResult, editedText, aiText])
   const estimate = useMemo(() => (analysis && report ? estimateChances(report, analysis.jd) : null), [analysis, report])
   const ringStyle = { '--progress': `${finalScore * 3.6}deg` } as React.CSSProperties
   const jdReqs = (analysis?.jd.mustHave ?? []).filter((m) => m.length <= 40).slice(0, 8)
-  const currentSettings = () => ({ model, target, apiKey })
+  const providers = catalog?.providers ?? BUILTIN_PROVIDERS
+  const providerInfo = providers.find((p) => p.id === provider)
+  const providerLabel = providerInfo?.label ?? 'the AI provider'
+  /** The key travels with each request only when the server cannot store it (no database). */
+  const currentSettings = () => ({
+    provider: provider ?? undefined, model, target,
+    apiKey: serverStore || !provider ? undefined : localKeys[provider] || undefined,
+  })
 
   useEffect(() => {
     let live = true
@@ -96,13 +130,27 @@ function App() {
       .then((st) => {
         if (!live) return
         setServerStore(true)
-        if (st.model) setModel(st.model)
+        if (st.provider) setProvider(st.provider)
+        const p = st.provider ?? (st.model ? DEFAULT_PROVIDER : null)
+        if (st.model) setModel(migrateModel(p ?? '', st.model) ?? st.model)
         if (st.target) setTarget(st.target)
-        setSavedKey({ hasKey: st.hasKey, keyHint: st.keyHint })
+        setSavedKeys(keysOf(st))
       })
       .catch(() => { if (live) setServerStore(false) })
+    void apiProviders().then((c) => { if (live) setCatalog(c) })
     return () => { live = false }
   }, [])
+
+  // nothing chosen yet: adopt the server's default provider and its default model
+  useEffect(() => {
+    if (provider || !catalog || serverStore === null) return
+    const p = catalog.providers.find((x) => x.id === catalog.defaultProvider) ?? catalog.providers[0]
+    setProvider(p.id)
+    setModel(modelForProvider(p, {}))
+  }, [provider, catalog, serverStore])
+
+  // a new rewrite (or a run reopened from history) starts without edits
+  useEffect(() => { setEditedText(null); setEditing(false) }, [fixResult])
 
   /** Saves (or updates) this run in the workspace history on the server. Never blocks the UI. */
   async function persistRun(a: AnalysisState, f: FixResult | null, d: Outreach | null, id: string | null, fresh = false): Promise<string | null> {
@@ -237,45 +285,12 @@ function App() {
     }
   }
 
-  async function testKey() {
-    setKeyTest({ state: 'testing', message: 'Testing the key with one small request…' })
-    try {
-      const r = await apiTestKey({ model, apiKey })
-      const who = r.keySource === 'user' ? 'Your key' : r.keySource === 'saved' ? 'Your saved key' : 'The server key'
-      setKeyTest({ state: 'pass', message: `Pass. ${who} works with ${r.model} (${r.latencyMs} ms).` })
-    } catch (e) {
-      setKeyTest({ state: 'fail', message: `Fail. ${errorMessage(e)}` })
-    }
-  }
-
-  async function save() {
-    if (serverStore) {
-      try {
-        const st = await apiPutSettings({ model, target, apiKey: apiKey.trim() ? apiKey.trim() : undefined })
-        setSavedKey({ hasKey: st.hasKey, keyHint: st.keyHint })
-        saveSettings({ model, target, apiKey: '' }) // the key now lives on the server, encrypted; not in this browser
-        setApiKey('')
-        setSettingsOpen(false)
-        notify(st.hasKey ? 'Settings saved. Your key is stored encrypted on the server.' : 'Settings saved.')
-      } catch (e) {
-        notify(errorMessage(e), true)
-      }
-      return
-    }
-    saveSettings({ model, target, apiKey })
+  function onPrefsSaved(v: PrefsValue, message: string) {
+    setProvider(v.provider)
+    setModel(v.model)
+    setTarget(v.target)
     setSettingsOpen(false)
-    notify('Settings saved in this browser.')
-  }
-
-  async function removeSavedKey() {
-    try {
-      const st = await apiPutSettings({ apiKey: '' })
-      setSavedKey({ hasKey: st.hasKey, keyHint: st.keyHint })
-      setKeyTest({ state: '', message: '' })
-      notify('Saved key removed from the server.')
-    } catch (e) {
-      notify(errorMessage(e), true)
-    }
+    notify(message)
   }
 
   function toggleTheme() {
@@ -284,17 +299,25 @@ function App() {
     saveTheme(next)
   }
 
-  function downloadResume() {
-    const output = fixResult ? resumeToText(fixResult.resume) : resumeText
-    const blob = new Blob([output], { type: 'text/plain;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    const base = resumeName.replace(/\.[^.]+$/, '') || 'Resume'
-    link.download = fixResult ? `${base}_Optimized.txt` : `${base}.txt`
-    link.click()
-    URL.revokeObjectURL(url)
+  /** Before a rewrite: the resume text as loaded. After: the tailored resume (with the user's edits) in any format. */
+  function downloadResume(format: DownloadFormat = 'txt') {
     setMenuOpen(false)
+    const fmt = FORMATS.find((f) => f.id === format)!
+    if (!fixResult || !analysis) {
+      const base = resumeName.replace(/\.[^.]+$/, '') || 'Resume'
+      saveBlob(resumeText, fmt.mime, `${base}.txt`)
+      return
+    }
+    try {
+      const r = fixResult.resume
+      const files = tailoredFiles(r, editedText)
+      const data = format === 'docx' ? files.docx() : format === 'pdf' ? files.pdf() : format === 'md' ? files.md : files.txt
+      const name = tailoredFileName(r.name || analysis.resume.name, company.trim() || analysis.jd.company || analysis.jd.title || '', format)
+      saveBlob(data as BlobPart, fmt.mime, name)
+      notify(`Saved ${name}.`)
+    } catch {
+      notify('Could not build that file. Try another format.', true)
+    }
   }
 
   async function draftOutreach() {
@@ -322,13 +345,8 @@ function App() {
 
   function downloadPack() {
     if (!analysis) return
-    const pack = rolePack(analysis, fixResult, drafts, { company: company.trim() || undefined, jobUrl: jobUrl.trim() || undefined })
-    const url = URL.createObjectURL(new Blob([pack.bytes as BlobPart], { type: 'application/zip' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = pack.fileName
-    link.click()
-    URL.revokeObjectURL(url)
+    const pack = rolePack(analysis, fixResult, drafts, { company: company.trim() || undefined, jobUrl: jobUrl.trim() || undefined, editedText })
+    saveBlob(pack.bytes as BlobPart, 'application/zip', pack.fileName)
     setMenuOpen(false)
     notify(drafts ? `Saved ${pack.fileName}.` : `Saved ${pack.fileName}. Draft the messages first to include them.`)
   }
@@ -338,9 +356,14 @@ function App() {
   }
 
   const needsFix = scored && !fixed && finalScore < target
-  const privacyNote = serverStore
-    ? 'Your resume is sent to our server and Google Gemini (through OpenRouter) to analyse it. Each run is saved to your private workspace history so you can reopen it; delete it any time from History.'
-    : 'Your resume is sent to our server and Google Gemini (through OpenRouter when you add a key) to analyse it. Nothing is stored.'
+  const privacyFor = (label: string) => serverStore
+    ? `Your resume is sent to our server and ${label} to analyse it. Each run is saved to your private workspace history so you can reopen it; delete it any time from History.`
+    : `Your resume is sent to our server and ${label} to analyse it. Nothing is stored.`
+  const privacyNote = privacyFor(providerLabel)
+  const downloadBar = fixResult && <div className="tailored-download" role="group" aria-labelledby="tailored-download-label">
+    <span id="tailored-download-label"><ArrowDownToLine size={14} /> Download tailored resume{editedText !== null ? ' (with your edits)' : ''}</span>
+    <div className="format-buttons">{FORMATS.map((f) => <button key={f.id} type="button" onClick={() => downloadResume(f.id)} aria-label={`Download tailored resume as ${f.label}`}>{f.label}</button>)}</div>
+  </div>
 
   return (
     <div className="app-shell" data-theme={theme}>
@@ -448,7 +471,7 @@ function App() {
               <div className="panel-step">03</div>
               <div className="result-title"><h2>Your match report</h2><p>{fixResult ? `Updated after your honest rewrite (was ${fixResult.before})` : busy === 'scoring' ? (progress || 'Analysing…') : 'A guide to help you focus your next edits'}</p></div>
               <button className="more-button" onClick={() => setMenuOpen(!menuOpen)} aria-label="More report actions"><MoreHorizontal size={19} /></button>
-              {menuOpen && <div className="action-menu"><button onClick={downloadResume}><ArrowDownToLine size={15} /> Download resume text</button>{scored && <button onClick={downloadPack}><PackageOpen size={15} /> Download role pack (.zip)</button>}<button onClick={() => window.print()}><FileText size={15} /> Print report</button></div>}
+              {menuOpen && <div className="action-menu">{fixResult ? <><button onClick={() => downloadResume('docx')}><ArrowDownToLine size={15} /> Tailored resume (.docx)</button><button onClick={() => downloadResume('pdf')}><ArrowDownToLine size={15} /> Tailored resume (.pdf)</button></> : <button onClick={() => downloadResume('txt')}><ArrowDownToLine size={15} /> Download resume text</button>}{scored && <button onClick={downloadPack}><PackageOpen size={15} /> Download role pack (.zip)</button>}<button onClick={() => window.print()}><FileText size={15} /> Print report</button></div>}
             </div>
             <div className="score-overview">
               <div className={`score-ring ${scoreTone}`} style={ringStyle}><div className="ring-center"><strong>{report ? finalScore : '–'}</strong><span>out of 100</span></div></div>
@@ -475,9 +498,19 @@ function App() {
               <button className="fix-button" disabled={busy !== ''} onClick={fixed ? () => { setActiveTab('Gaps'); document.getElementById('fix-review')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) } : () => void fixResume()}>{fixed ? 'Review' : 'Fix resume'} <ArrowRight size={14} /></button>
             </div>}
             {fixResult && <div className="review-area" id="fix-review"><div className="review-tabs">{['Diff', 'Preview', 'Gaps'].map((tab) => <button key={tab} onClick={() => setActiveTab(tab)} className={activeTab === tab ? 'selected' : ''}>{tab}{tab === 'Gaps' && <small>{tickable.length + otherGaps.length}</small>}</button>)}</div>
-              {activeTab === 'Diff' && <div className="diff-content"><div className="diff-note"><Sparkles size={14} /> {fixResult.error ? fixResult.error : diff.length ? `Score ${fixResult.before} → ${fixResult.after} after ${fixResult.iterations.length} pass${fixResult.iterations.length === 1 ? '' : 'es'}` : 'No changes were made to your resume.'}</div>{diff.map((line, i) => <div key={i} className={`diff-line ${line.kind}`}>{line.text}</div>)}{fixResult.changes.map((c, i) => <div className="diff-note" key={`c${i}`}><Info size={14} /> {c.field}: {c.reason}</div>)}<button className="download-link" onClick={downloadResume}><ArrowDownToLine size={14} /> Download revised resume <ChevronDown size={13} /></button></div>}
-              {activeTab === 'Preview' && <div className="preview-content"><p style={{ whiteSpace: 'pre-wrap' }}>{previewParts.map((p, i) => p.hit ? <mark key={i}>{p.t}</mark> : <React.Fragment key={i}>{p.t}</React.Fragment>)}</p><button className="download-link" onClick={downloadResume}><ArrowDownToLine size={14} /> Download revised resume</button></div>}
+              {activeTab === 'Diff' && <div className="diff-content"><div className="diff-note"><Sparkles size={14} /> {fixResult.error ? fixResult.error : diff.length ? `Score ${fixResult.before} → ${fixResult.after} after ${fixResult.iterations.length} pass${fixResult.iterations.length === 1 ? '' : 'es'}` : 'No changes were made to your resume.'}</div>{diff.map((line, i) => <div key={i} className={`diff-line ${line.kind}`}>{line.text}</div>)}{fixResult.changes.map((c, i) => <div className="diff-note" key={`c${i}`}><Info size={14} /> {c.field}: {c.reason}</div>)}</div>}
+              {activeTab === 'Preview' && <div className="preview-content">
+                <div className="preview-tools">
+                  <button type="button" className="text-button" aria-pressed={editing} onClick={() => setEditing(!editing)}><PencilLine size={12} /> {editing ? 'Done editing' : 'Edit text'}</button>
+                  {editedText !== null && <button type="button" className="text-button" onClick={() => { setEditedText(null); setEditing(false) }}><RotateCcw size={12} /> Undo my edits</button>}
+                  <span>{editedText !== null ? 'Downloads use your edited text.' : 'Highlighted words match the job description.'}</span>
+                </div>
+                {editing
+                  ? <><label className="sr-only" htmlFor="tailored-text">Tailored resume text</label><textarea id="tailored-text" className="jd-input tailored-editor" value={editedText ?? aiText} onChange={(e) => setEditedText(e.target.value === aiText ? null : e.target.value)} spellCheck /></>
+                  : <p style={{ whiteSpace: 'pre-wrap' }}>{previewParts.map((p, i) => p.hit ? <mark key={i}>{p.t}</mark> : <React.Fragment key={i}>{p.t}</React.Fragment>)}</p>}
+              </div>}
               {activeTab === 'Gaps' && <div className="gaps-content"><p>Only confirm skills you genuinely have. They’ll be included if you re-fix.</p>{tickable.map((item) => <label className="gap-item" key={item.term}><input type="checkbox" checked={checkedGaps.includes(item.term)} onChange={() => setCheckedGaps((prev) => prev.includes(item.term) ? prev.filter((x) => x !== item.term) : [...prev, item.term])} /><span><b>{item.term}</b><small>I really have this. {item.reason}</small></span><em>+{item.points}</em></label>)}{otherGaps.map((item) => <div className="gap-item" key={`${item.kind}-${item.term}`}><span><b>{item.term}</b><small>{item.reason}</small></span>{item.points ? <em>+{item.points}</em> : null}</div>)}{!tickable.length && !otherGaps.length && <p>No gaps left. Nice work.</p>}<button className="refix-button" onClick={reFix} disabled={!checkedGaps.length || busy !== ''}>{busy === 'fixing' ? 'Re-fixing…' : 'Re-fix with confirmed skills'} <ArrowRight size={14} /></button></div>}
+              {downloadBar}
             </div>}
             {analysis && estimate && <div className="role-pack" id="role-pack">
               <div className="breakdown-head"><span className="section-label">SHORTLIST AND OA CHANCE</span><span className="muted-count">estimate</span></div>
@@ -514,7 +547,18 @@ function App() {
       </main>
 
       {historyOpen && <div className="modal-backdrop" onClick={(event) => event.target === event.currentTarget && setHistoryOpen(false)}><section className="settings-modal history-modal" role="dialog" aria-modal="true" aria-labelledby="history-title"><div className="modal-head"><div><div className="eyebrow"><span className="eyebrow-line" /> HISTORY</div><h2 id="history-title">Your role packs.</h2><p>{serverStore ? 'Runs saved in this workspace, newest first.' : 'History needs the server database, which is not available.'}</p></div><button className="icon-button" onClick={() => setHistoryOpen(false)} aria-label="Close history"><X size={18} /></button></div>{serverStore && (historyItems.length ? <ul className="history-list">{historyItems.map((h) => <li key={h.id} className={h.id === historyId ? 'current' : ''}><button className="history-open" onClick={() => openHistoryItem(h.id)}><b>{h.roleTitle || 'Untitled role'}{h.company ? ` · ${h.company}` : ''}</b><small>{new Date(h.createdAt).toLocaleString()} · score {h.scoreBefore ?? '–'}{h.scoreAfter != null ? ` → ${h.scoreAfter}` : ''}</small></button><button className="icon-button" aria-label={`Delete ${h.roleTitle}`} onClick={() => deleteHistoryItem(h.id)}><Trash2 size={15} /></button></li>)}</ul> : <p className="modal-hint">Nothing saved yet. Score a resume and it appears here.</p>)}</section></div>}
-      {settingsOpen && <div className="modal-backdrop" onClick={(event) => event.target === event.currentTarget && setSettingsOpen(false)}><section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div className="modal-head"><div><div className="eyebrow"><span className="eyebrow-line" /> PREFERENCES</div><h2 id="settings-title">Make it yours.</h2><p>Adjust how your match report works.</p></div><button className="icon-button" onClick={() => setSettingsOpen(false)} aria-label="Close settings"><X size={18} /></button></div><label className="modal-label">MODEL<select value={model} onChange={(event) => setModel(event.target.value)}>{(MODEL_OPTIONS.includes(model as never) ? MODEL_OPTIONS : [model, ...MODEL_OPTIONS]).map((m) => <option key={m}>{m}</option>)}</select></label><label className="modal-label">OPENROUTER API KEY <span>{savedKey.hasKey ? `saved on the server (${savedKey.keyHint ?? '…'}); paste a new one to replace it` : 'optional when the server has its own key'}</span><input type="password" autoComplete="off" spellCheck={false} placeholder={savedKey.hasKey ? `Saved ${savedKey.keyHint ?? ''}` : 'sk-or-v1-…'} value={apiKey} onChange={(event) => { setApiKey(event.target.value); setKeyTest({ state: '', message: '' }) }} /></label><div className="key-test-row"><button type="button" className="cancel-button" onClick={testKey} disabled={keyTest.state === 'testing'}>{keyTest.state === 'testing' ? 'Testing…' : 'Test key'}</button>{savedKey.hasKey && <button type="button" className="text-button" onClick={removeSavedKey}>Remove saved key</button>}{keyTest.message && <span className={`key-test ${keyTest.state}`} role="status">{keyTest.message}</span>}</div><p className="modal-hint">{serverStore ? 'On save, your key is stored encrypted on the server for this workspace and used for your requests. It is never shown again.' : "Your key stays in this browser and is sent only to this app's server, which uses it for your request and does not store it."}</p><label className="modal-label">TARGET SCORE <div className="target-control"><input type="range" min="50" max="95" step="5" value={target} onChange={(event) => setTarget(Number(event.target.value))} /><b>{target}</b></div></label><div className="modal-privacy"><ShieldCheck size={16} /><span><b>Your resume stays yours.</b> {privacyNote}</span></div><div className="modal-actions"><button className="cancel-button" onClick={() => setSettingsOpen(false)}>Cancel</button><button className="save-button" onClick={save}>Save preferences <ArrowRight size={15} /></button></div></section></div>}
+      {settingsOpen && <Preferences
+        catalog={catalog ?? { providers: BUILTIN_PROVIDERS, defaultProvider: DEFAULT_PROVIDER, source: 'builtin' }}
+        value={{ provider: provider && providers.some((p) => p.id === provider) ? provider : (catalog?.defaultProvider ?? DEFAULT_PROVIDER), model, target }}
+        serverStore={serverStore}
+        savedKeys={savedKeys}
+        localKeys={localKeys}
+        privacyNote={privacyFor}
+        onClose={() => setSettingsOpen(false)}
+        onSaved={onPrefsSaved}
+        onKeysChanged={(saved, local) => { setSavedKeys(saved); setLocalKeys(local) }}
+        notify={notify}
+      />}
       {toast && <div className="toast" role="status" style={toastError ? { background: '#7a2e2e', color: '#fff' } : undefined}><CheckCircle2 size={16} />{toast}</div>}
     </div>
   )

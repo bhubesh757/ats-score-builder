@@ -40,7 +40,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.add_middleware(
         CORSMiddleware, allow_origins=s.CORS_ORIGINS, allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "X-LLM-Key", "X-Workspace"], max_age=600,
+        allow_headers=["Content-Type", "X-LLM-Key", "X-LLM-Provider", "X-Workspace"], max_age=600,
         # Chrome Private Network Access: GitHub Pages (public) calling nova over Tailscale (100.x / ts.net).
         # Only answered for the allowed origins above.
         allow_private_network=True,

@@ -88,8 +88,10 @@ class OpenAICompatClient:
         timeout: float = 60.0,
         transport: httpx.AsyncBaseTransport | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-        temperature: float = 0.2,
+        temperature: float | None = 0.2,
         extra_headers: dict[str, str] | None = None,
+        json_mode: bool = True,
+        extra_body: dict[str, Any] | None = None,
     ):
         self.api_key = api_key
         self.model = model
@@ -99,6 +101,8 @@ class OpenAICompatClient:
         self.sleep = sleep
         self.temperature = temperature
         self.extra_headers = dict(extra_headers or {})
+        self.json_mode = json_mode  # False: no response_format (e.g. Anthropic's compatibility layer refuses json_object)
+        self.extra_body = dict(extra_body or {})
 
     async def _post(self, body: dict) -> Any:
         headers = {"Content-Type": "application/json", **self.extra_headers}
@@ -138,12 +142,15 @@ class OpenAICompatClient:
         schema_note = f"\n\nReturn one JSON object that matches this JSON Schema:\n{json.dumps(json_schema, separators=(',', ':'))}"
 
         async def call(p: str) -> str:
-            body = {
+            body: dict[str, Any] = {
+                **self.extra_body,
                 "model": self.model,
-                "temperature": self.temperature,
-                "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": p + schema_note}],
             }
+            if self.temperature is not None:
+                body["temperature"] = self.temperature
+            if self.json_mode:
+                body["response_format"] = {"type": "json_object"}
             return self._text(await self._post(body))
 
         value, err = parse_and_validate(await call(prompt), model_cls)
@@ -161,8 +168,8 @@ OPENROUTER_HEADERS = {"X-Title": "Kindred ATS match"}
 
 
 def openrouter_model(name: str) -> str:
-    """ALLOWED_MODELS holds bare Gemini names; OpenRouter wants "google/<name>"."""
-    return name if "/" in name else f"google/{name}"
+    """ALLOWED_MODELS holds bare Gemini names; OpenRouter wants "google/<name>". Other ids pass through."""
+    return f"google/{name}" if "/" not in name and name.startswith("gemini") else name
 
 
 def make_client(

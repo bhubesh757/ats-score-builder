@@ -6,9 +6,9 @@ import {
 import type { ScoreReport } from '../score/scorer'
 import { workspaceSecret } from '../lib/workspace'
 
-/** Models the server accepts (it validates against its own allowlist too). */
-export const DEFAULT_MODEL = 'gemini-3.8-flash'
-export const MODEL_OPTIONS = ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'] as const
+/** Fallback model when nothing is saved and the provider catalog is not loaded yet (OpenRouter-native id). */
+export const DEFAULT_PROVIDER = 'openrouter'
+export const DEFAULT_MODEL = 'google/gemini-3.8-flash'
 
 /** '' in dev (Vite proxies /api to the Python backend); the API origin when deployed. */
 export const API_BASE: string = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')
@@ -28,14 +28,17 @@ export class ApiError extends Error {
   }
 }
 
-/** apiKey: the user's own OpenRouter key, sent in the X-LLM-Key header (the server uses it for that request only). */
-export interface ApiOptions { fetch?: typeof fetch; baseUrl?: string; model?: string; apiKey?: string }
+/**
+ * provider: the AI provider id, sent as X-LLM-Provider on every call.
+ * apiKey: the user's own key for that provider, sent in the X-LLM-Key header (the server uses it for that request only).
+ */
+export interface ApiOptions { fetch?: typeof fetch; baseUrl?: string; provider?: string; model?: string; apiKey?: string }
 
 async function post<T>(path: string, body: unknown, schema: z.ZodType<T>, opts: ApiOptions): Promise<T> {
   return request('POST', path, { ...(body as object), model: opts.model }, schema, opts)
 }
 
-/** Every call carries the browser's workspace secret (X-Workspace) and, when set, the user's key (X-LLM-Key). */
+/** Every call carries the browser's workspace secret (X-Workspace) and, when set, the provider and the user's key. */
 async function request<T>(method: string, path: string, body: unknown, schema: z.ZodType<T> | null, opts: ApiOptions): Promise<T> {
   const f = opts.fetch ?? fetch
   let res: Response
@@ -45,6 +48,7 @@ async function request<T>(method: string, path: string, body: unknown, schema: z
       headers: {
         'Content-Type': 'application/json',
         'X-Workspace': workspaceSecret(),
+        ...(opts.provider?.trim() ? { 'X-LLM-Provider': opts.provider.trim() } : {}),
         ...(opts.apiKey?.trim() ? { 'X-LLM-Key': opts.apiKey.trim() } : {}),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -97,8 +101,16 @@ export const apiOutreach = (
 
 // ---------- storage (PostgreSQL on the server, per workspace) ----------
 
+const KeyStateSchema = z.object({ hasKey: z.boolean(), keyHint: z.string().nullish().transform((v) => v ?? null) })
+export type KeyState = z.infer<typeof KeyStateSchema>
+
 export const SavedSettingsSchema = z.object({
-  model: z.string().nullable(), target: z.number().nullable(), hasKey: z.boolean(), keyHint: z.string().nullable(),
+  provider: z.string().nullish().transform((v) => v ?? null),
+  model: z.string().nullable(),
+  target: z.number().nullable(),
+  keys: z.record(z.string(), KeyStateSchema).nullish().transform((v) => v ?? {}),
+  hasKey: z.boolean().default(false),
+  keyHint: z.string().nullish().transform((v) => v ?? null),
 })
 export type SavedSettings = z.infer<typeof SavedSettingsSchema>
 
@@ -106,9 +118,82 @@ export type SavedSettings = z.infer<typeof SavedSettingsSchema>
 export const apiGetSettings = (opts: ApiOptions = {}): Promise<SavedSettings> =>
   request('GET', '/api/settings', undefined, SavedSettingsSchema, opts)
 
-/** apiKey: a new key (encrypted on the server), '' removes the saved key, undefined keeps it. */
-export const apiPutSettings = (s: { model?: string; target?: number; apiKey?: string }, opts: ApiOptions = {}): Promise<SavedSettings> =>
+/**
+ * keys: per provider, a new key (stored encrypted on the server) or '' to delete that provider's saved key.
+ * Providers left out keep their saved key.
+ */
+export interface SettingsUpdate { provider?: string; model?: string; target?: number; keys?: Record<string, string> }
+export const apiPutSettings = (s: SettingsUpdate, opts: ApiOptions = {}): Promise<SavedSettings> =>
   request('PUT', '/api/settings', s, SavedSettingsSchema, opts)
+
+/** Saved-key state per provider; older servers only report one key (hasKey/keyHint) for the saved provider. */
+export function savedKeys(s: SavedSettings): Record<string, KeyState> {
+  if (Object.keys(s.keys).length || !s.hasKey) return s.keys
+  return { [s.provider ?? DEFAULT_PROVIDER]: { hasKey: s.hasKey, keyHint: s.keyHint } }
+}
+
+// ---------- AI providers and their models ----------
+
+export const ModelOptionSchema = z.object({ id: z.string(), label: z.string().nullish().transform((v) => v ?? '') })
+export type ModelOption = z.infer<typeof ModelOptionSchema>
+
+export const ProviderSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  kind: z.string().default('openai_compat'),
+  keyUrl: z.string().nullish().transform((v) => v ?? ''),
+  keyPrefix: z.string().nullish().transform((v) => v ?? ''),
+  defaultModel: z.string(),
+  models: z.array(ModelOptionSchema).default([]),
+  needsKey: z.boolean().default(true),
+  serverKey: z.boolean().default(false),
+})
+export type Provider = z.infer<typeof ProviderSchema>
+
+const ProvidersSchema = z.object({ providers: z.array(ProviderSchema), defaultProvider: z.string().nullish().transform((v) => v ?? '') })
+export interface ProviderCatalog { providers: Provider[]; defaultProvider: string; source: 'server' | 'builtin' }
+
+const ModelListSchema = z.object({ models: z.array(ModelOptionSchema), source: z.enum(['live', 'static']).catch('static') })
+export type ModelList = z.infer<typeof ModelListSchema>
+
+const m = (id: string, label = id): ModelOption => ({ id, label })
+const p = (id: string, label: string, keyUrl: string, keyPrefix: string, models: ModelOption[]): Provider =>
+  ({ id, label, kind: id === 'gemini' ? 'gemini' : 'openai_compat', keyUrl, keyPrefix, defaultModel: models[0].id, models, needsKey: true, serverKey: false })
+
+/** Used only when GET /api/providers fails (older server, network); the server's own catalog always wins. */
+export const BUILTIN_PROVIDERS: Provider[] = [
+  p('openrouter', 'OpenRouter', 'https://openrouter.ai/keys', 'sk-or-v1-', [
+    m('google/gemini-3.8-flash', 'Gemini 3.8 Flash'), m('google/gemini-3.7-flash', 'Gemini 3.7 Flash'),
+    m('google/gemini-3.6-flash', 'Gemini 3.6 Flash'), m('google/gemini-3.5-flash-lite', 'Gemini 3.5 Flash Lite'),
+  ]),
+  p('gemini', 'Google Gemini', 'https://aistudio.google.com/apikey', 'AIza', [
+    m('gemini-3.8-flash', 'Gemini 3.8 Flash'), m('gemini-3.7-flash', 'Gemini 3.7 Flash'),
+    m('gemini-3.6-flash', 'Gemini 3.6 Flash'), m('gemini-3.5-flash-lite', 'Gemini 3.5 Flash Lite'),
+  ]),
+  p('openai', 'OpenAI', 'https://platform.openai.com/api-keys', 'sk-', [m('gpt-4o-mini')]),
+  p('anthropic', 'Anthropic', 'https://console.anthropic.com/settings/keys', 'sk-ant-', [m('claude-sonnet-4-5')]),
+  p('groq', 'Groq', 'https://console.groq.com/keys', 'gsk_', [m('llama-3.3-70b-versatile')]),
+  p('mistral', 'Mistral', 'https://console.mistral.ai/api-keys', '', [m('mistral-small-latest')]),
+  p('deepseek', 'DeepSeek', 'https://platform.deepseek.com/api_keys', 'sk-', [m('deepseek-chat')]),
+  p('xai', 'xAI', 'https://console.x.ai', 'xai-', [m('grok-4')]),
+  p('together', 'Together AI', 'https://api.together.ai/settings/api-keys', '', [m('meta-llama/Llama-3.3-70B-Instruct-Turbo')]),
+]
+
+/** The server's provider catalog, or the built-in list when the server cannot give one. Never throws. */
+export async function apiProviders(opts: ApiOptions = {}): Promise<ProviderCatalog> {
+  try {
+    const r = await request('GET', '/api/providers', undefined, ProvidersSchema, { ...opts, provider: undefined, apiKey: undefined })
+    if (r.providers.length) {
+      const ids = r.providers.map((x) => x.id)
+      return { providers: r.providers, defaultProvider: ids.includes(r.defaultProvider) ? r.defaultProvider : ids[0], source: 'server' }
+    }
+  } catch { /* fall through to the built-in list */ }
+  return { providers: BUILTIN_PROVIDERS, defaultProvider: DEFAULT_PROVIDER, source: 'builtin' }
+}
+
+/** Live model list for one provider (uses the typed key when given, else the saved or server key). */
+export const apiProviderModels = (providerId: string, opts: ApiOptions = {}): Promise<ModelList> =>
+  request('GET', `/api/providers/${encodeURIComponent(providerId)}/models`, undefined, ModelListSchema, { ...opts, provider: providerId })
 
 export const HistoryItemSchema = z.object({
   id: z.string(), createdAt: z.string(), company: z.string(), roleTitle: z.string(),

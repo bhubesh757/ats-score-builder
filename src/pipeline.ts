@@ -19,10 +19,15 @@ export interface AnalysisState {
 
 export interface PipelineDeps { fetch?: typeof fetch; baseUrl?: string; now?: Date }
 
-const api = (settings: Settings, deps: PipelineDeps): ApiOptions =>
-  ({ fetch: deps.fetch, baseUrl: deps.baseUrl, model: settings.model || DEFAULT_MODEL, apiKey: settings.apiKey || undefined })
+const api = (settings: Settings, deps: PipelineDeps): ApiOptions => ({
+  fetch: deps.fetch,
+  baseUrl: deps.baseUrl,
+  provider: settings.provider || undefined,
+  model: settings.model || DEFAULT_MODEL,
+  apiKey: settings.apiKey || undefined,
+})
 
-/** Resume text + JD text -> structured data (server, Gemini) and a full score report (local, deterministic). */
+/** Resume text + JD text -> structured data (server, the chosen AI provider) and a full score report (local, deterministic). */
 export async function analyze(resumeText: string, jdText: string, settings: Settings, deps: PipelineDeps = {}): Promise<AnalysisState> {
   const { resume, jd, fit } = await apiAnalyze(resumeText, jdText, api(settings, deps))
   const report = scoreResume({ resume, jd, fit, rawText: resumeText, now: deps.now })
@@ -68,7 +73,7 @@ export function rolePack(
   state: AnalysisState,
   fixed: FixResult | null | undefined,
   drafts: Outreach | null | undefined,
-  extra: { company?: string; jobUrl?: string; now?: Date } = {},
+  extra: { company?: string; jobUrl?: string; now?: Date; editedText?: string | null } = {},
 ): RolePack {
   return buildRolePack({
     original: state.resume,
@@ -83,5 +88,6 @@ export function rolePack(
     jobUrl: extra.jobUrl,
     guardViolations: fixed?.iterations.flatMap((i) => i.guardViolations) ?? [],
     generatedAt: extra.now,
+    editedText: extra.editedText ?? undefined,
   })
 }

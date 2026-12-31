@@ -1,4 +1,4 @@
-"""Storage: per-workspace settings (with the OpenRouter key encrypted), role pack history and a usage log.
+"""Storage: per-workspace settings (with per-provider API keys encrypted), role pack history and a usage log.
 
 A workspace is identified by a random secret the browser generates and sends in the X-Workspace header. The server
 keeps only its SHA-256, so the database alone cannot be used to act as a workspace.
@@ -53,7 +53,15 @@ CREATE TABLE IF NOT EXISTS usage_log (
     error_kind    TEXT
 );
 CREATE INDEX IF NOT EXISTS usage_log_ts ON usage_log (ts DESC);
+-- v0.3 (additive): the chosen provider and one encrypted key per provider. api_keys_enc is a JSON object
+-- {providerId: Fernet token}; key_hints is {providerId: "…abcd"}. The legacy api_key_enc/key_hint columns keep
+-- mirroring the OpenRouter key so an older build still finds it.
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS provider TEXT;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS api_keys_enc TEXT;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS key_hints TEXT;
 """
+
+LEGACY_KEY_PROVIDER = "openrouter"  # what the single legacy api_key_enc column always held
 
 HISTORY_LIMIT = 200
 
@@ -92,10 +100,14 @@ def hint(key: str) -> str:
 class Store(Protocol):
     kind: str
 
-    async def get_settings(self, ws: str) -> dict[str, Any]: ...
-    async def put_settings(self, ws: str, *, model: str | None, target: int | None,
-                           api_key_enc: str | None, key_hint: str | None, set_key: bool) -> None: ...
-    async def get_key_enc(self, ws: str) -> str | None: ...
+    async def get_settings(self, ws: str) -> dict[str, Any]:
+        """{"provider", "model", "target", "hints": {providerId: hint}} (hints only for saved keys; never keys)."""
+        ...
+    async def put_settings(self, ws: str, *, provider: str | None, model: str | None, target: int | None,
+                           keys: dict[str, tuple[str, str] | None]) -> None:
+        """keys: providerId -> (encrypted key, hint) to set, or None to delete. Absent providers are kept."""
+        ...
+    async def get_key_enc(self, ws: str, provider: str = LEGACY_KEY_PROVIDER) -> str | None: ...
     async def add_pack(self, ws: str, *, company: str, role_title: str, score_before: int | None,
                        score_after: int | None, data: dict) -> dict[str, Any]: ...
     async def update_pack(self, ws: str, pack_id: str, *, company: str, role_title: str, score_before: int | None,
@@ -107,6 +119,36 @@ class Store(Protocol):
                         status: int, latency_ms: int, error_kind: str | None) -> None: ...
     async def usage_summary(self, ws: str) -> dict[str, Any]: ...
     async def close(self) -> None: ...
+
+
+def _loads(v: Any) -> dict[str, str]:
+    if isinstance(v, dict):
+        return dict(v)
+    try:
+        d = json.loads(v) if v else {}
+    except ValueError:
+        return {}
+    return {str(k): str(x) for k, x in d.items() if x} if isinstance(d, dict) else {}
+
+
+def _key_maps(keys_enc: Any, hints: Any, legacy_enc: str | None, legacy_hint: str | None) -> tuple[dict, dict]:
+    """The per-provider maps, with the legacy single key read as the OpenRouter key when the map has none."""
+    k, h = _loads(keys_enc), _loads(hints)
+    if LEGACY_KEY_PROVIDER not in k and legacy_enc:
+        k[LEGACY_KEY_PROVIDER] = legacy_enc
+        h[LEGACY_KEY_PROVIDER] = legacy_hint or "…"
+    return k, {p: h.get(p) or "…" for p in k}
+
+
+def _apply(k: dict, h: dict, updates: dict[str, tuple[str, str] | None]) -> tuple[dict, dict]:
+    k, h = dict(k), dict(h)
+    for pid, val in updates.items():
+        if val is None:
+            k.pop(pid, None)
+            h.pop(pid, None)
+        else:
+            k[pid], h[pid] = val
+    return k, h
 
 
 def _summary(row: dict[str, Any]) -> dict[str, Any]:
@@ -129,22 +171,30 @@ class MemoryStore:
         self.packs: dict[str, list[dict[str, Any]]] = {}
         self.usage: list[dict[str, Any]] = []
 
+    def _maps(self, ws) -> tuple[dict, dict]:
+        s = self.settings.get(ws, {})
+        return _key_maps(s.get("api_keys_enc"), s.get("key_hints"), s.get("api_key_enc"), s.get("key_hint"))
+
     async def get_settings(self, ws):
         s = self.settings.get(ws, {})
-        return {"model": s.get("model"), "target": s.get("target"), "hasKey": bool(s.get("api_key_enc")),
-                "keyHint": s.get("key_hint") if s.get("api_key_enc") else None}
+        return {"provider": s.get("provider"), "model": s.get("model"), "target": s.get("target"),
+                "hints": self._maps(ws)[1]}
 
-    async def put_settings(self, ws, *, model, target, api_key_enc, key_hint, set_key):
+    async def put_settings(self, ws, *, provider, model, target, keys):
+        k, h = _apply(*self._maps(ws), keys)
         s = self.settings.setdefault(ws, {})
+        if provider is not None:
+            s["provider"] = provider
         if model is not None:
             s["model"] = model
         if target is not None:
             s["target"] = target
-        if set_key:
-            s["api_key_enc"], s["key_hint"] = api_key_enc, key_hint
+        if keys:
+            s["api_keys_enc"], s["key_hints"] = json.dumps(k), json.dumps(h)
+            s["api_key_enc"], s["key_hint"] = k.get(LEGACY_KEY_PROVIDER), h.get(LEGACY_KEY_PROVIDER)
 
-    async def get_key_enc(self, ws):
-        return self.settings.get(ws, {}).get("api_key_enc")
+    async def get_key_enc(self, ws, provider=LEGACY_KEY_PROVIDER):
+        return self._maps(ws)[0].get(provider)
 
     async def add_pack(self, ws, *, company, role_title, score_before, score_after, data):
         row = {"id": str(uuid.uuid4()), "createdAt": datetime.now(UTC).isoformat(), "company": company,
@@ -201,34 +251,43 @@ class PostgresStore:
     async def _ensure_ws(self, c, ws: str) -> None:
         await c.execute("INSERT INTO workspaces (id) VALUES (%s) ON CONFLICT DO NOTHING", (ws,))
 
+    _SELECT = ("SELECT provider, model, target, api_keys_enc, key_hints, api_key_enc, key_hint "
+               "FROM settings WHERE workspace_id=%s")
+
     async def get_settings(self, ws):
         async with self.pool.connection() as c:
-            cur = await c.execute("SELECT model, target, api_key_enc, key_hint FROM settings WHERE workspace_id=%s", (ws,))
-            r = await cur.fetchone()
+            r = await (await c.execute(self._SELECT, (ws,))).fetchone()
         if not r:
-            return {"model": None, "target": None, "hasKey": False, "keyHint": None}
-        return {"model": r[0], "target": r[1], "hasKey": bool(r[2]), "keyHint": r[3] if r[2] else None}
+            return {"provider": None, "model": None, "target": None, "hints": {}}
+        return {"provider": r[0], "model": r[1], "target": r[2], "hints": _key_maps(r[3], r[4], r[5], r[6])[1]}
 
-    async def put_settings(self, ws, *, model, target, api_key_enc, key_hint, set_key):
-        async with self.pool.connection() as c:
+    async def put_settings(self, ws, *, provider, model, target, keys):
+        async with self.pool.connection() as c, c.transaction():
             await self._ensure_ws(c, ws)
+            r = await (await c.execute(self._SELECT + " FOR UPDATE", (ws,))).fetchone()
+            k, h = _apply(*(_key_maps(r[3], r[4], r[5], r[6]) if r else ({}, {})), keys)
+            set_keys = bool(keys)
             await c.execute(
-                """INSERT INTO settings (workspace_id, model, target, api_key_enc, key_hint)
-                   VALUES (%(ws)s, %(model)s, %(target)s, %(enc)s, %(hint)s)
+                """INSERT INTO settings (workspace_id, provider, model, target, api_keys_enc, key_hints, api_key_enc, key_hint)
+                   VALUES (%(ws)s, %(provider)s, %(model)s, %(target)s, %(keys)s, %(hints)s, %(enc)s, %(hint)s)
                    ON CONFLICT (workspace_id) DO UPDATE SET
+                     provider = COALESCE(%(provider)s, settings.provider),
                      model = COALESCE(%(model)s, settings.model),
                      target = COALESCE(%(target)s, settings.target),
-                     api_key_enc = CASE WHEN %(set_key)s THEN %(enc)s ELSE settings.api_key_enc END,
-                     key_hint = CASE WHEN %(set_key)s THEN %(hint)s ELSE settings.key_hint END,
+                     api_keys_enc = CASE WHEN %(set_keys)s THEN %(keys)s ELSE settings.api_keys_enc END,
+                     key_hints = CASE WHEN %(set_keys)s THEN %(hints)s ELSE settings.key_hints END,
+                     api_key_enc = CASE WHEN %(set_keys)s THEN %(enc)s ELSE settings.api_key_enc END,
+                     key_hint = CASE WHEN %(set_keys)s THEN %(hint)s ELSE settings.key_hint END,
                      updated_at = now()""",
-                {"ws": ws, "model": model, "target": target, "enc": api_key_enc, "hint": key_hint, "set_key": set_key},
+                {"ws": ws, "provider": provider, "model": model, "target": target, "set_keys": set_keys,
+                 "keys": json.dumps(k), "hints": json.dumps(h),
+                 "enc": k.get(LEGACY_KEY_PROVIDER), "hint": h.get(LEGACY_KEY_PROVIDER)},
             )
 
-    async def get_key_enc(self, ws):
+    async def get_key_enc(self, ws, provider=LEGACY_KEY_PROVIDER):
         async with self.pool.connection() as c:
-            cur = await c.execute("SELECT api_key_enc FROM settings WHERE workspace_id=%s", (ws,))
-            r = await cur.fetchone()
-        return r[0] if r else None
+            r = await (await c.execute(self._SELECT, (ws,))).fetchone()
+        return _key_maps(r[3], r[4], r[5], r[6])[0].get(provider) if r else None
 
     async def add_pack(self, ws, *, company, role_title, score_before, score_after, data):
         pid = uuid.uuid4()

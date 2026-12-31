@@ -44,6 +44,12 @@ Legend: [x] done, [ ] open.
 - [x] nova on Tailscale, `tailscale serve` -> https://nova.tail3f778a.ts.net, `ATS_API_URL` set
 - [ ] Schema migrations (tables are created with IF NOT EXISTS today; add Alembic before the first schema change)
 
+## 0.3.0: all providers, tailored resume downloads
+- [x] Providers: OpenRouter, Google Gemini, OpenAI, Anthropic, Groq, Mistral, DeepSeek, xAI, Together (+ Ollama when configured);
+      `X-LLM-Provider` per request, `GET /api/providers`, live model lists `GET /api/providers/{id}/models`, per-provider saved keys
+- [x] Preferences: provider and model pickers (grouped, filter, custom id), key per provider, Get a key, Test key
+- [x] Tailored resume download as DOCX, PDF, TXT, Markdown; edit before download; DOCX/PDF in the role pack
+
 ## Later (not done)
 - [ ] PDF / DOCX export of the tailored resume inside the pack (text and Markdown today)
 - [ ] Anthropic provider

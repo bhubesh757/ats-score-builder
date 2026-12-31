@@ -51,10 +51,16 @@ def test_storage_disabled_without_a_store():
 def test_settings_round_trip_and_key_is_encrypted_at_rest():
     store = MemoryStore()
     c = app_with(store)
-    assert c.get("/api/settings", headers=h()).json() == {"model": None, "target": None, "hasKey": False, "keyHint": None}
+    empty = c.get("/api/settings", headers=h()).json()
+    assert {k: empty[k] for k in ("provider", "model", "target", "hasKey", "keyHint")} == {
+        "provider": None, "model": None, "target": None, "hasKey": False, "keyHint": None}
+    assert empty["keys"]["openrouter"] == {"hasKey": False, "keyHint": None}
     r = c.put("/api/settings", headers=h(), json={"model": "gemini-3.7-flash", "target": 85, "apiKey": KEY})
     assert r.status_code == 200, r.text
-    assert r.json() == {"model": "gemini-3.7-flash", "target": 85, "hasKey": True, "keyHint": "…abcd"}
+    got = r.json()
+    assert {k: got[k] for k in ("provider", "model", "target", "hasKey", "keyHint")} == {
+        "provider": None, "model": "gemini-3.7-flash", "target": 85, "hasKey": True, "keyHint": "…abcd"}
+    assert got["keys"]["openrouter"] == {"hasKey": True, "keyHint": "…abcd"}  # legacy apiKey = the OpenRouter key
     assert KEY not in r.text
     enc = store.settings[workspace_id(WS)]["api_key_enc"]
     assert KEY not in enc and KeyBox(SECRET).open(enc) == KEY
@@ -141,6 +147,12 @@ def test_postgres_store_end_to_end():
         r = c.put("/api/settings", headers=h(), json={"model": "gemini-3.8-flash", "target": 80, "apiKey": KEY})
         assert r.json()["hasKey"] is True and r.json()["keyHint"] == "…abcd"
         assert c.post("/api/llm/test", headers=h(), json={}).json()["keySource"] == "saved"
+        # per-provider keys (v0.3 columns): the OpenRouter key stays, a Groq key is added, the provider is saved
+        r = c.put("/api/settings", headers=h(), json={"provider": "groq", "keys": {"groq": "gsk_pg_test_key_9999"}}).json()
+        assert r["provider"] == "groq" and r["keys"]["groq"]["keyHint"] == "…9999" and r["keys"]["openrouter"]["hasKey"]
+        t = c.post("/api/llm/test", headers={**h(), "X-LLM-Provider": "groq"}, json={})
+        assert t.json()["keySource"] == "saved" and seen[-1].headers["authorization"] == "Bearer gsk_pg_test_key_9999"
+        assert c.put("/api/settings", headers=h(), json={"keys": {"groq": ""}}).json()["keys"]["groq"]["hasKey"] is False
         pid = c.post("/api/history", headers=h(), json={"company": "A", "roleTitle": "B", "scoreBefore": 50,
                                                           "scoreAfter": 70, "data": {"k": [1, 2]}}).json()["id"]
         assert c.get(f"/api/history/{pid}", headers=h()).json()["data"] == {"k": [1, 2]}

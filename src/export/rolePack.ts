@@ -4,6 +4,9 @@ import type { Gap } from '../fix/fixer'
 import { diffLines, resumeToText } from '../lib/resumeText'
 import type { ScoreReport } from '../score/scorer'
 import { CATEGORY_LABELS, type Category } from '../score/weights'
+import { buildDocx } from './docx'
+import { buildPdf } from './pdf'
+import { blocksToMarkdown, resumeToBlocks, textToBlocks } from './resumeDoc'
 import { createZip, type ZipEntry } from './zip'
 
 /** Everything one role's pack is built from. `tailored`/`after` equal the originals when no rewrite was needed. */
@@ -20,6 +23,8 @@ export interface RolePackInput {
   jobUrl?: string
   guardViolations?: string[]
   generatedAt?: Date
+  /** The tailored resume as the user edited it (plain text); used for the tailored files when set. */
+  editedText?: string
 }
 
 export interface RolePack { folder: string; fileName: string; files: ZipEntry[]; estimate: ChanceEstimate; bytes: Uint8Array }
@@ -37,38 +42,20 @@ export function packFolder(jd: JD, company: string | undefined, when: Date): str
 }
 
 export function resumeToMarkdown(r: Resume): string {
-  const L: string[] = []
-  L.push(`# ${r.name || 'Resume'}`)
-  if (r.headline) L.push(`**${r.headline}**`)
-  const contact = [r.email, r.phone, ...r.links.map((l) => l.url)].filter(Boolean).join(' · ')
-  if (contact) L.push('', contact)
-  if (r.summary) L.push('', '## Summary', '', r.summary)
-  if (r.skills.length) {
-    L.push('', '## Skills', '')
-    for (const g of r.skills) L.push(g.group ? `- **${g.group}:** ${g.items.join(', ')}` : `- ${g.items.join(', ')}`)
+  return blocksToMarkdown(resumeToBlocks(r))
+}
+
+/** The tailored resume in every download format; `editedText` (the user's own edits) wins over the structured resume. */
+export function tailoredFiles(r: Resume, editedText?: string | null, when: Date = new Date()) {
+  const edited = editedText?.trim() ? editedText.replace(/\r\n?/g, '\n').trim() : null
+  const blocks = edited ? textToBlocks(edited) : resumeToBlocks(r)
+  const title = r.name?.trim() || (blocks[0]?.kind === 'title' ? blocks[0].text : 'Resume')
+  return {
+    txt: (edited ?? resumeToText(r)) + '\n',
+    md: blocksToMarkdown(blocks),
+    docx: () => buildDocx(blocks, when),
+    pdf: () => buildPdf(blocks, { title: `${title} - Resume` }),
   }
-  if (r.experience.length) {
-    L.push('', '## Experience')
-    for (const e of r.experience) {
-      L.push('', `### ${e.title}, ${e.company}${e.location ? ` (${e.location})` : ''}`, `${e.start} – ${e.end}`, '')
-      for (const b of e.bullets) L.push(`- ${b}`)
-    }
-  }
-  if (r.projects.length) {
-    L.push('', '## Projects')
-    for (const p of r.projects) {
-      L.push('', `### ${p.name}${p.stack.length ? ` (${p.stack.join(', ')})` : ''}`)
-      if (p.url) L.push(p.url)
-      L.push('')
-      for (const b of p.bullets) L.push(`- ${b}`)
-    }
-  }
-  if (r.education.length) {
-    L.push('', '## Education', '')
-    for (const e of r.education) L.push(`- ${e.degree}, ${e.school}, ${e.start} – ${e.end}${e.cgpa ? ` (${e.cgpa})` : ''}`)
-  }
-  if (r.certifications.length) L.push('', '## Certifications', '', ...r.certifications.map((c) => `- ${c}`))
-  return L.join('\n') + '\n'
 }
 
 function atsReport(i: RolePackInput): string {
@@ -153,7 +140,8 @@ export function buildRolePack(i: RolePackInput): RolePack {
   const folder = packFolder(i.jd, i.company, when)
   const estimate = estimateChances(i.after, i.jd)
   const o = i.outreach
-  const f = (name: string, data: string): ZipEntry => ({ name: `${folder}/${name}`, data })
+  const f = (name: string, data: string | Uint8Array): ZipEntry => ({ name: `${folder}/${name}`, data })
+  const tailored = tailoredFiles(i.tailored, i.editedText, when)
   const draftNote = 'DRAFT. Review and edit before you send it yourself. This app never sends anything.\n\n'
   const files: ZipEntry[] = [
     f('README.md', [
@@ -168,6 +156,7 @@ export function buildRolePack(i: RolePackInput): RolePack {
       '',
       '| File | What it is |',
       '| --- | --- |',
+      '| resume_tailored.docx / .pdf | Your tailored resume, ready to upload (single column, real text) |',
       '| resume_tailored.md / .txt | Your resume tailored to this job description, with no invented facts |',
       '| resume_original.txt | The resume you uploaded, as parsed |',
       '| changes.md | Line-by-line diff and the reason for each change |',
@@ -179,8 +168,10 @@ export function buildRolePack(i: RolePackInput): RolePack {
       '| pack.json | All of the above as data |',
       '',
     ].filter((x, n, a) => x !== '' || a[n - 1] !== '').join('\n')),
-    f('resume_tailored.md', resumeToMarkdown(i.tailored)),
-    f('resume_tailored.txt', resumeToText(i.tailored) + '\n'),
+    f('resume_tailored.docx', tailored.docx()),
+    f('resume_tailored.pdf', tailored.pdf()),
+    f('resume_tailored.md', tailored.md),
+    f('resume_tailored.txt', tailored.txt),
     f('resume_original.txt', resumeToText(i.original) + '\n'),
     f('changes.md', changesDoc(i)),
     f('ats_report.md', atsReport(i)),

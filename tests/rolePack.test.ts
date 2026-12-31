@@ -127,7 +127,7 @@ describe('role pack', () => {
     const files = readZip(pack.bytes)
     expect(files.every((f) => f.crcOk)).toBe(true)
     const names = files.map((f) => f.name.split('/')[1])
-    expect(names).toEqual(['README.md', 'resume_tailored.md', 'resume_tailored.txt', 'resume_original.txt', 'changes.md',
+    expect(names).toEqual(['README.md', 'resume_tailored.docx', 'resume_tailored.pdf', 'resume_tailored.md', 'resume_tailored.txt', 'resume_original.txt', 'changes.md',
       'ats_report.md', 'oa_estimate.md', 'referral_email.txt', 'linkedin_note.txt', 'linkedin_message.txt', 'pack.json'])
     expect(new Set(files.map((f) => f.name.split('/')[0]))).toEqual(new Set([pack.folder]))
     const get = (n: string) => files.find((f) => f.name.endsWith(`/${n}`))!.text
@@ -137,6 +137,11 @@ describe('role pack', () => {
     expect(get('linkedin_note.txt')).toContain(`(${drafts.linkedinNote.length} of 300 characters)`)
     expect(get('changes.md')).toContain('+ Marketing coordinator for social media and event planning.')
     expect(get('README.md')).toContain('Job link: https://jobs.example.com/1')
+    expect(get('README.md')).toContain('resume_tailored.docx / .pdf')
+    const pdf = pack.files.find((f) => f.name.endsWith('/resume_tailored.pdf'))!.data as Uint8Array
+    expect(new TextDecoder('latin1').decode(pdf.subarray(0, 5))).toBe('%PDF-')
+    const docx = readZip(pack.files.find((f) => f.name.endsWith('/resume_tailored.docx'))!.data as Uint8Array)
+    expect(docx.find((e) => e.name === 'word/document.xml')!.text).toContain(tailored.name)
     const json = JSON.parse(get('pack.json'))
     expect(json.score).toEqual({ before: before.total, after: after.total })
     expect(json.role.company).toBe('Acme')

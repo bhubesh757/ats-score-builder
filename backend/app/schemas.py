@@ -125,7 +125,7 @@ MAX_TEXT = 50_000
 
 class _Req(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    model: str | None = Field(default=None, max_length=100)
+    model: str | None = Field(default=None, max_length=120)
 
 
 class StructureReq(_Req):
@@ -157,9 +157,11 @@ class TestKeyResp(BaseModel):
 
 class SettingsIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    model: str | None = Field(default=None, max_length=100)
+    provider: str | None = Field(default=None, max_length=40)
+    model: str | None = Field(default=None, max_length=120)
     target: int | None = Field(default=None, ge=50, le=100)
     apiKey: str | None = Field(default=None, max_length=300)
+    keys: dict[str, Annotated[str, Field(max_length=300)]] | None = Field(default=None, max_length=20)
 
 
 class PackIn(BaseModel):
