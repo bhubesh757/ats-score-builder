@@ -99,7 +99,7 @@ async def status_out(st: JobRadarState, request: Request) -> dict:
         "lastRun": run_out(store.last_run()), "lastSuccessAt": last_ok.isoformat() if last_ok else None,
         "nextRunAt": nxt.isoformat() if nxt else None, "activeRunId": store.active_run_id(),
         "alerts": alerts(store, sch.now(), s.JOBRADAR_SCHEDULER), "totals": store.run_totals(),
-        "llm": {"provider": model.split("/", 1)[0] if "/" in model else s.LLM_PROVIDER, "model": model},
+        "llm": {"provider": st.runner.llm_provider, "model": model},
     }
 
 

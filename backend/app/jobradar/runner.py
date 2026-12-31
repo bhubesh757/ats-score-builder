@@ -77,6 +77,7 @@ class Runner:
         self.llm_factory = llm_factory or llm_for
         # Set by the app: returns the user's saved key (Preferences), which Job Radar prefers over a server key.
         self.key_lookup = key_lookup
+        self.llm_provider = app.LLM_PROVIDER  # provider id of the client llm() last returned (for status)
         self.tasks: set[asyncio.Task] = set()
 
     async def llm(self) -> tuple[LLMClient | None, str]:
@@ -87,7 +88,13 @@ class Runner:
                 log.warning("jobradar: saved key lookup failed type=%s", type(e).__name__)
                 saved = None
             if saved:
-                return client_from_saved(self.app, saved, self.transport)
+                try:
+                    client, model = client_from_saved(self.app, saved, self.transport)
+                    self.llm_provider = saved[0]
+                    return client, model
+                except Exception as e:  # noqa: BLE001 - e.g. a provider no longer offered: use the server key
+                    log.warning("jobradar: saved key unusable type=%s", type(e).__name__)
+        self.llm_provider = self.app.LLM_PROVIDER
         return self.llm_factory(self.app)
 
     def begin(self, trigger: str) -> int:

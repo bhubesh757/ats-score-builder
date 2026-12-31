@@ -323,4 +323,10 @@ def test_jobradar_uses_the_key_saved_in_preferences():
 
     m = MemoryStore()
     _a.run(m.put_settings("ws1", provider="gemini", model="gemini-3.5-flash-lite", target=80, keys={"gemini": ("enc", "AIza…6789")}))
-    assert _a.run(m.latest_key()) == ("gemini", "gemini-3.5-flash-lite", "enc")
+    assert _a.run(m.latest_keys()) == [("gemini", "gemini-3.5-flash-lite", "enc")]
+
+    async def bad():
+        return ("no-such-provider", None, "k")
+
+    r.key_lookup = bad  # an unusable saved key falls back to the server key instead of failing
+    assert _a.run(r.llm())[0] is None and r.llm_provider == "openrouter"

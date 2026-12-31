@@ -57,12 +57,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async def saved_key():
             """The most recently saved key in Preferences, decrypted on the server; never logged or returned."""
             st = app.state.store
-            found = await st.latest_key() if st is not None else None
-            if not found:
-                return None
-            pid, model, enc = found
-            key = app.state.keybox.open(enc)
-            return (pid, model, key) if key else None
+            for pid, model, enc in (await st.latest_keys() if st is not None else []):
+                key = app.state.keybox.open(enc)  # None when it cannot be decrypted (e.g. SETTINGS_SECRET changed)
+                if key:
+                    return pid, model, key
+            return None
 
         jr_runner.key_lookup = saved_key
 
