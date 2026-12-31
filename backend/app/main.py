@@ -54,6 +54,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         jr_runner = Runner(jr_store, s)
         app.state.jobradar = JobRadarState(jr_store, jr_runner, Scheduler(jr_store, jr_runner))
 
+        async def saved_key():
+            """The most recently saved key in Preferences, decrypted on the server; never logged or returned."""
+            st = app.state.store
+            found = await st.latest_key() if st is not None else None
+            if not found:
+                return None
+            pid, model, enc = found
+            key = app.state.keybox.open(enc)
+            return (pid, model, key) if key else None
+
+        jr_runner.key_lookup = saved_key
+
     app.add_middleware(
         CORSMiddleware, allow_origins=s.CORS_ORIGINS, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "Authorization", "X-LLM-Key", "X-LLM-Provider", "X-Workspace"], max_age=600,

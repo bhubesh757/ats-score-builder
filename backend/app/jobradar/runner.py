@@ -29,6 +29,30 @@ def secrets_from(app: Settings) -> dict[str, str]:
     }.items() if v}
 
 
+SavedKey = tuple[str, str | None, str]  # (provider id, model or None, plain key)
+
+
+def client_from_saved(app: Settings, saved: SavedKey, transport=None) -> tuple[LLMClient, str]:
+    """A client on the user's saved key (from Preferences), with the same automatic model fallback as the ATS app."""
+    from ..llm import FallbackLLM
+    from ..providers import get_provider, make_provider_client, openrouter_model
+
+    pid, model, key = saved
+    p = get_provider(app, pid)
+    if p is None:
+        raise ValueError(f"unknown provider {pid}")
+    chosen = (model or p.default_model).strip()
+    if p.id == "openrouter":
+        chosen = openrouter_model(chosen)
+    elif p.kind == "gemini":
+        chosen = chosen.removeprefix("google/").removeprefix("models/")
+    models = [chosen] + ([m for m in p.fallback_models if m != chosen][: app.MAX_FALLBACKS] if app.MODEL_FALLBACK else [])
+    quick = app.model_copy(update={"REQUEST_TIMEOUT": min(app.REQUEST_TIMEOUT, app.FALLBACK_TIMEOUT)})
+    clients = [make_provider_client(quick if i < len(models) - 1 else app, p, m, key, transport=transport)
+               for i, m in enumerate(models)]
+    return (FallbackLLM(clients) if len(clients) > 1 else clients[0]), f"{p.id}/{chosen}"
+
+
 def llm_for(app: Settings) -> tuple[LLMClient | None, str]:
     """The one LLM client every agent in a run shares (same provider and model as the ATS app)."""
     if not provider_configured(app):
@@ -45,12 +69,26 @@ class Runner:
         now: Callable[[], datetime] = utcnow,
         sources_factory: Callable[[JobRadarSettings, SourceContext], list[Source]] | None = None,
         llm_factory: Callable[[Settings], tuple[LLMClient | None, str]] | None = None,
+        key_lookup: Callable[[], Awaitable[SavedKey | None]] | None = None,
     ):
         self.store, self.app = store, app
         self.transport, self.sleep, self.now = transport, sleep, now
         self.sources_factory = sources_factory or build_sources
         self.llm_factory = llm_factory or llm_for
+        # Set by the app: returns the user's saved key (Preferences), which Job Radar prefers over a server key.
+        self.key_lookup = key_lookup
         self.tasks: set[asyncio.Task] = set()
+
+    async def llm(self) -> tuple[LLMClient | None, str]:
+        if self.key_lookup is not None:
+            try:
+                saved = await self.key_lookup()
+            except Exception as e:  # noqa: BLE001 - storage down: fall back to the server's own key
+                log.warning("jobradar: saved key lookup failed type=%s", type(e).__name__)
+                saved = None
+            if saved:
+                return client_from_saved(self.app, saved, self.transport)
+        return self.llm_factory(self.app)
 
     def begin(self, trigger: str) -> int:
         """Creates the run and takes the lock. Raises LockBusy (the run is recorded as skipped)."""
@@ -84,7 +122,7 @@ class Runner:
             store.add_log(run_id, level, stage, message, source, self.now())
 
         try:
-            llm, model = self.llm_factory(self.app)
+            llm, model = await self.llm()
             ctx_src = SourceContext(transport=self.transport, sleep=self.sleep, secrets=secrets_from(self.app),
                                     warn=lambda m: write_log("warning", "fetch", m))
             sources = self.sources_factory(settings, ctx_src)

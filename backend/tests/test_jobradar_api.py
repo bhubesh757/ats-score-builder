@@ -295,3 +295,32 @@ def test_lifespan_recovers_interrupted_run():
     store.take_lock(rid)
     with c:
         assert c.get(f"/api/jobradar/runs/{rid}").json()["status"] == "interrupted"
+
+
+def test_jobradar_uses_the_key_saved_in_preferences():
+    """No server key: Job Radar runs on the user's saved Gemini key, with model fallback, and says so in status."""
+    import asyncio as _a
+
+    from app.config import Settings as _S
+    from app.jobradar.runner import Runner as _R
+    from app.llm import FallbackLLM
+    from app.store import MemoryStore, _pick_key
+
+    async def lookup():
+        return ("gemini", None, "AIza-saved-key-not-real-0123456789")
+
+    r = _R(None, _S(_env_file=None, GEMINI_API_KEY="", LLM_PROVIDER="openrouter"), key_lookup=lookup)
+    llm, model = _a.run(r.llm())
+    assert isinstance(llm, FallbackLLM) and model == "gemini/gemini-3-flash-preview"
+
+    r.key_lookup = None
+    assert _a.run(r.llm())[0] is None  # nothing saved and no server key: rule-based only
+
+    # chosen provider's key wins, else Gemini; the saved model is kept only for its own provider
+    assert _pick_key("openrouter", "google/x", {"gemini": "g", "openrouter": "o"}) == ("openrouter", "google/x", "o")
+    assert _pick_key("openai", "gpt", {"gemini": "g"}) == ("gemini", None, "g")
+    assert _pick_key(None, None, {}) is None
+
+    m = MemoryStore()
+    _a.run(m.put_settings("ws1", provider="gemini", model="gemini-3.5-flash-lite", target=80, keys={"gemini": ("enc", "AIza…6789")}))
+    assert _a.run(m.latest_key()) == ("gemini", "gemini-3.5-flash-lite", "enc")

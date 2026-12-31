@@ -86,21 +86,20 @@ def job_detail(store: Store, j: dict) -> dict:
     return out
 
 
-def status_out(st: JobRadarState, request: Request) -> dict:
+async def status_out(st: JobRadarState, request: Request) -> dict:
     s: Settings = request.app.state.settings
     store, sch = st.store, st.scheduler
     sched = store.get_settings().schedule
     last_ok = store.last_success_at()
     nxt = sch.next_run_at() if s.JOBRADAR_SCHEDULER else None
-    from .runner import llm_for
-    _, model = llm_for(s)
+    _, model = await st.runner.llm()
     return {
         "enabled": True, "paused": store.paused(), "schedulerRunning": sch.running,
         "schedule": {"hours": sched.hours, "timezone": sched.timezone},
         "lastRun": run_out(store.last_run()), "lastSuccessAt": last_ok.isoformat() if last_ok else None,
         "nextRunAt": nxt.isoformat() if nxt else None, "activeRunId": store.active_run_id(),
         "alerts": alerts(store, sch.now(), s.JOBRADAR_SCHEDULER), "totals": store.run_totals(),
-        "llm": {"provider": s.LLM_PROVIDER, "model": model},
+        "llm": {"provider": model.split("/", 1)[0] if "/" in model else s.LLM_PROVIDER, "model": model},
     }
 
 
@@ -108,7 +107,7 @@ def status_out(st: JobRadarState, request: Request) -> dict:
 
 @router.get("/status")
 async def get_status(request: Request, st: JobRadarState = S):
-    return status_out(st, request)
+    return await status_out(st, request)
 
 
 class PauseReq(BaseModel):
@@ -119,7 +118,7 @@ class PauseReq(BaseModel):
 async def pause(body: PauseReq, request: Request, st: JobRadarState = S):
     st.store.set_paused(body.paused)
     st.scheduler.wake.set()
-    return status_out(st, request)
+    return await status_out(st, request)
 
 
 @router.get("/runs")
@@ -231,7 +230,7 @@ async def paste(body: PasteReq, request: Request, st: JobRadarState = S):
     except PasteError as e:
         raise ApiError("bad_request", str(e), 400) from None
     settings = st.store.get_settings()
-    llm, model = st.runner.llm_factory(s)
+    llm, model = await st.runner.llm()
     settings = settings.model_copy(update={"llm": settings.llm.model_copy(update={"maxCallsPerRun": 2})})
     ctx = AgentContext(store=st.store, run_id=None, settings=settings, now=st.scheduler.now(), llm=llm, model=model,
                        log=lambda *a, **k: None)
@@ -304,7 +303,7 @@ async def profile_from_resume(body: ProfileReq, request: Request, st: JobRadarSt
     """Profile agent: suggests skills and years of experience from a resume (same model as the other agents)."""
     from .profile import profile_from_resume as run_profile
 
-    llm, _ = st.runner.llm_factory(request.app.state.settings)
+    llm, _ = await st.runner.llm()
     return await run_profile(llm, body.resumeText, structure_resume)
 
 

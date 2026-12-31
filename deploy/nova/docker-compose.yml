@@ -39,9 +39,10 @@ services:
       DATABASE_URL: postgresql://ats:${POSTGRES_PASSWORD}@db:5432/ats
       SETTINGS_SECRET: ${SETTINGS_SECRET:?set SETTINGS_SECRET in deploy/nova/.env}
       CORS_ORIGINS: ${CORS_ORIGINS:-https://bhubesh757.github.io,http://127.0.0.1:8250,http://localhost:8250}
-      # Job Radar: on, behind JOBRADAR_TOKEN (set it in deploy/nova/.env), database on the jobradar volume.
+      # Job Radar: on, database on the jobradar volume. It uses the AI key saved in Preferences. No extra token:
+      # nova is reachable only inside the tailnet. Set JOBRADAR_TOKEN in deploy/nova/.env if that ever changes.
       JOBRADAR_ENABLED: ${JOBRADAR_ENABLED:-true}
-      JOBRADAR_TOKEN: ${JOBRADAR_TOKEN:?set JOBRADAR_TOKEN in deploy/nova/.env}
+      JOBRADAR_TOKEN: ${JOBRADAR_TOKEN:-}
       JOBRADAR_DB_PATH: /data/jobradar.db
     volumes:
       - jobradar:/data
