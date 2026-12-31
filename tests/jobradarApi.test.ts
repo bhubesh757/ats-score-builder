@@ -390,3 +390,14 @@ describe('token storage', () => {
     expect(() => saveToken('x')).not.toThrow()
   })
 })
+
+import { cleanToken } from '../src/jobradar/api'
+
+describe('cleanToken', () => {
+  it('keeps only the token from a pasted env line, quotes or Bearer prefix', () => {
+    expect(cleanToken('  abc123  ')).toBe('abc123')
+    expect(cleanToken('JOBRADAR_TOKEN=abc123\n')).toBe('abc123')
+    expect(cleanToken('export JOBRADAR_TOKEN="abc123"')).toBe('abc123')
+    expect(cleanToken("Bearer abc123")).toBe('abc123')
+  })
+})

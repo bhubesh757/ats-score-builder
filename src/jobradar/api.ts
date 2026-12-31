@@ -146,14 +146,19 @@ function storage(): Storage | null {
 }
 
 export function loadToken(): string {
-  try { return storage()?.getItem(TOKEN_KEY) ?? '' } catch { return '' }
+  try { return cleanToken(storage()?.getItem(TOKEN_KEY) ?? '') } catch { return '' }
+}
+
+/** Accepts a pasted `JOBRADAR_TOKEN=…` line, quotes or stray spaces, and keeps only the token itself. */
+export function cleanToken(raw: string): string {
+  return raw.trim().replace(/^(export\s+)?JOBRADAR_TOKEN\s*=\s*/i, '').trim().replace(/^(['"])(.*)\1$/, '$2').replace(/^Bearer\s+/i, '').trim()
 }
 
 export function saveToken(token: string): void {
   const s = storage()
   if (!s) return
   try {
-    const t = token.trim()
+    const t = cleanToken(token)
     if (t) s.setItem(TOKEN_KEY, t)
     else s.removeItem(TOKEN_KEY)
   } catch { /* storage disabled */ }
