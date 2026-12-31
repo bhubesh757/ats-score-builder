@@ -418,7 +418,7 @@ function App() {
               <div className="section-label-row"><span className="section-label">SKILLS FOUND</span><span className="muted-count">{extractedSkills.length} skills</span></div>
               <div className="skill-pills">{(extractedSkills.length ? extractedSkills : ['Score your resume to list its skills']).map((skill) => <span key={skill}>{skill}</span>)}</div>
             </div>
-            <div className="panel-foot"><ShieldCheck size={15} /> Nothing is stored</div>
+            <div className="panel-foot"><ShieldCheck size={15} /> {serverStore ? "Saved to your private history" : "Nothing is stored"}</div>
           </article>
 
           <article className="panel jd-panel">
