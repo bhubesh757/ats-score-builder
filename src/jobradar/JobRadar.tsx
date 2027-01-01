@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from 'react'
 import {
-  Bookmark, Bot, CheckCircle2, ChevronLeft, ChevronRight, Clock, Download, Eye, FileSearch, Globe, KeyRound, Link2, Mail, Pause, Play,
-  RefreshCw, Plus, Save, Send, ShieldAlert, Sparkles, TriangleAlert, WandSparkles, X, XCircle,
+  Bookmark, Bot, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, Download, Eye, FileSearch, Globe, KeyRound, Link2, Mail, Pause, Play,
+  RefreshCw, Plus, Save, Send, ShieldAlert, Sparkles, Terminal, TriangleAlert, WandSparkles, X, XCircle,
 } from 'lucide-react'
 import { createJobRadarClient, JobRadarError, loadToken, saveToken, type JobRadarClient } from './api'
 import {
@@ -13,9 +13,10 @@ import {
 } from './format'
 import {
   DECISIONS, JOB_STATUSES, LOG_LEVELS,
-  type ApplyForgeResult, type Decision, type Digest, type ExpandedRoles, type JobBucket, type JobDetail, type JobFacets,
-  type JobSort, type JobStatus, type JobSummary, type JobValidity, type LogLevel, type PreviewResult, type Run, type RunDetail,
-  type SavedView, type Settings, type SkillGaps, type SourceCoverage, type SourceHealth, type Status, type WorkMode,
+  type AiAudit, type AiBrief, type AiPitch, type ApplyForgeResult, type Decision, type Digest, type ExpandedRoles,
+  type JobBucket, type JobDetail, type JobFacets, type JobSort, type JobStatus, type JobSummary, type JobValidity,
+  type LogLevel, type ParsedQuery, type PreviewResult, type Run, type RunDetail, type SavedView, type Settings,
+  type SkillGaps, type SourceCoverage, type SourceHealth, type Status, type WorkMode,
 } from './types'
 import { FlowTab } from './flow/FlowTab'
 import { ApplyBlock, ApplyChips } from './ApplyLinks'
@@ -26,6 +27,7 @@ import { PortalsTab, portalDefaults, type PortalSearch } from './PortalsTab'
 import { sourceLabel } from './portals'
 import { ScanWebsiteModal } from './ScanWebsiteModal'
 import { AnalyticsPanel } from './AnalyticsPanel'
+import { SdkSetupModal } from './SdkSetupModal'
 import './jobradar.css'
 
 export interface TailorJob { title: string; company: string; url: string; jdText: string }
@@ -125,6 +127,7 @@ export function JobRadar({ onTailor, notify: notifyProp, resume, onOpenAnalysis,
   const [flowDirty, setFlowDirty] = useState(false)
   const [scanOpen, setScanOpen] = useState(false)
   const [scanInitialTitle, setScanInitialTitle] = useState('')
+  const [sdkOpen, setSdkOpen] = useState(false)
 
   const refreshAll = useCallback(() => { setJobsVersion((v) => v + 1); setRunsVersion((v) => v + 1) }, [])
 
@@ -262,6 +265,9 @@ export function JobRadar({ onTailor, notify: notifyProp, resume, onOpenAnalysis,
       <div className="jr-head">
         <PageTitle />
         <div className="jr-actions">
+          <button className="jr-btn" onClick={() => setSdkOpen(true)} title="Python SDK, CLI setup, and API key readiness">
+            <Terminal size={13} /> SDK Setup
+          </button>
           <button className="jr-btn" onClick={() => { setScanInitialTitle(''); setScanOpen(true) }} title="Scan a company careers website or search LinkedIn, Naukri, Indeed & free platforms">
             <Globe size={13} /> Scan &amp; Search All
           </button>
@@ -323,6 +329,7 @@ export function JobRadar({ onTailor, notify: notifyProp, resume, onOpenAnalysis,
           onIngested={() => { setJobsVersion((v) => v + 1); openTab('jobs') }}
         />
       )}
+      {sdkOpen && <SdkSetupModal client={client} notify={notify} onClose={() => setSdkOpen(false)} />}
     </div>
   )
 }
@@ -512,10 +519,14 @@ function JobsTab({ client, notify, onTailor, version, onChanged, thresholds, onO
   const [busy, setBusy] = useState('')
   const [hideSamples, setHideSamples] = useState(false)
 
-  // AI Title Discovery bar
+  // AI Title Discovery, NL Smart Filter & Daily Copilot Brief
   const [titleQuery, setTitleQuery] = useState('')
   const [expanded, setExpanded] = useState<ExpandedRoles | null>(null)
   const [expanding, setExpanding] = useState(false)
+  const [parsedInfo, setParsedInfo] = useState<ParsedQuery | null>(null)
+  const [parsing, setParsing] = useState(false)
+  const [brief, setBrief] = useState<AiBrief | null>(null)
+  const [briefLoading, setBriefLoading] = useState(false)
 
   const closeDrawer = useCallback(() => setSelected(null), [])
 
@@ -713,6 +724,39 @@ function JobsTab({ client, notify, onTailor, version, onChanged, thresholds, onO
     } catch (e) { notify(errText(e), true) } finally { setExpanding(false) }
   }
 
+  async function runAiFilter() {
+    const q = titleQuery.trim()
+    if (!q) { notify('Type a natural-language search (e.g. "remote AI engineer today").', true); return }
+    setParsing(true)
+    try {
+      const p = await client.parseQuery(q)
+      setParsedInfo(p)
+      setFilters({
+        ...NO_FILTERS,
+        q: p.q,
+        bucket: p.bucket,
+        validity: p.validity,
+        workMode: p.workMode,
+        maxAgeDays: p.maxAgeDays ? String(p.maxAgeDays) : '',
+        minScore: p.minScore !== null && p.minScore !== undefined ? String(p.minScore) : '',
+        directOnly: p.directOnly,
+        hideClosed: p.hideClosed,
+        sort: p.sort,
+      })
+      setPage(1)
+      notify(p.fromAi ? 'AI applied structured filters.' : 'Applied rule-based filters (add LLM key for full AI).')
+    } catch (e) { notify(errText(e), true) } finally { setParsing(false) }
+  }
+
+  async function runDailyBrief() {
+    setBriefLoading(true)
+    try {
+      const b = await client.dailyBrief()
+      setBrief(b)
+      notify(b.fromAi ? 'AI Daily Copilot brief ready.' : 'Generated summary brief (rules fallback).')
+    } catch (e) { notify(errText(e), true) } finally { setBriefLoading(false) }
+  }
+
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const shown = hideSamples ? items.filter((j) => !isSampleJob(j.sources)) : items
   const hidden = items.length - shown.length
@@ -755,29 +799,38 @@ function JobsTab({ client, notify, onTailor, version, onChanged, thresholds, onO
 
   return (
     <div className="jr-stack">
-      {/* AI Title Search & Quick Discovery */}
+      {/* AI Title Search, NL Smart Filter & Daily Copilot */}
       <section className="jr-hero" aria-label="AI title discovery">
         <div className="jr-hero-main">
           <div className="jr-hero-title">
             <Sparkles size={15} aria-hidden="true" />
-            <b>Discover jobs by title across platforms</b>
+            <b>AI Job Search Engine</b>
           </div>
-          <form className="jr-hero-form" onSubmit={(e) => { e.preventDefault(); void runExpand() }}>
+          <form className="jr-hero-form" onSubmit={(e) => { e.preventDefault(); void runAiFilter() }}>
             <input value={titleQuery} onChange={(e) => setTitleQuery(e.target.value)}
-              placeholder="Enter target title (e.g. AI Engineer, SDE, Backend Developer)" aria-label="Target job title" />
-            <button type="submit" className="jr-btn primary" disabled={expanding || !titleQuery.trim()}>
-              <Sparkles size={13} aria-hidden="true" /> {expanding ? 'Expanding…' : 'AI expand'}
+              placeholder='Ask AI: e.g. "remote AI engineer today with low ghost risk"' aria-label="AI job search query" />
+            <button type="submit" className="jr-btn primary" disabled={parsing || !titleQuery.trim()}>
+              <Sparkles size={13} aria-hidden="true" /> {parsing ? 'Thinking…' : 'AI Filter'}
+            </button>
+            <button type="button" className="jr-btn" disabled={expanding || !titleQuery.trim()} onClick={() => void runExpand()}>
+              {expanding ? 'Expanding…' : 'AI Expand'}
             </button>
             <button type="button" className="jr-btn" onClick={() => onOpenScan(titleQuery.trim())}>
               <Globe size={13} aria-hidden="true" /> Search all platforms
             </button>
-            {titleQuery.trim() && (
-              <button type="button" className="jr-btn" onClick={() => onOpenPortalsWithRoles([titleQuery.trim()])}>
-                Portals
-              </button>
-            )}
+            <button type="button" className="jr-btn" disabled={briefLoading} onClick={() => void runDailyBrief()}>
+              <Bot size={13} aria-hidden="true" /> {briefLoading ? 'Briefing…' : 'AI Brief'}
+            </button>
           </form>
         </div>
+
+        {parsedInfo && (
+          <div className="jr-ai-note">
+            <Pill tone={parsedInfo.fromAi ? 'good' : 'warn'}>{parsedInfo.fromAi ? 'AI parsed' : 'Rules fallback'}</Pill>
+            <span>{parsedInfo.explanation}</span>
+            <button type="button" className="jr-link" onClick={() => setParsedInfo(null)}>Dismiss</button>
+          </div>
+        )}
 
         {expanded && (
           <div className="jr-expanded">
@@ -804,6 +857,50 @@ function JobsTab({ client, notify, onTailor, version, onChanged, thresholds, onO
           </div>
         )}
       </section>
+
+      {/* AI Daily Copilot Brief */}
+      {brief && (
+        <section className="jr-panel jr-brief" aria-label="AI Daily Copilot brief">
+          <div className="jr-brief-head">
+            <b><Bot size={14} aria-hidden="true" /> Daily Copilot Brief <Pill tone={brief.fromAi ? 'good' : 'warn'}>{brief.fromAi ? 'AI' : 'Rules fallback'}</Pill></b>
+            <button type="button" className="jr-link" onClick={() => setBrief(null)}>Close</button>
+          </div>
+          <p className="jr-reason">{brief.headline}</p>
+          <div className="jr-brief-grid">
+            <div>
+              <h4>Top picks to apply first</h4>
+              <div className="jr-brief-picks">
+                {brief.topPicks.map((p) => (
+                  <button key={p.id} type="button" className="jr-brief-pick" onClick={() => open(p.id)}>
+                    <span><b>{p.title}</b> · {p.company}<br /><small className="jr-dim">{p.reason}</small></span>
+                    <Pill tone={p.score >= 75 ? 'good' : p.score >= 50 ? 'info' : 'warn'}>{p.score}%</Pill>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="jr-stack">
+              {brief.topSkillGap && (
+                <div>
+                  <h4>#1 Skill gap</h4>
+                  <p className="jr-dim">{brief.topSkillGap}</p>
+                </div>
+              )}
+              {brief.skipOrCaution.length > 0 && (
+                <div>
+                  <h4>Skip / Caution</h4>
+                  <ul className="jr-reqs">{brief.skipOrCaution.map((s, i) => <li key={i} className="jr-dim">{s}</li>)}</ul>
+                </div>
+              )}
+              {brief.actionPlan.length > 0 && (
+                <div>
+                  <h4>Action plan</h4>
+                  <ul className="jr-reqs">{brief.actionPlan.map((s, i) => <li key={i}>{s}</li>)}</ul>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Platform Coverage + Match % Distribution */}
       {(coverage || distBuckets) && (
@@ -1189,6 +1286,8 @@ function JobDrawer({ id, client, notify, onTailor, onClose, onChanged, threshold
   const [job, setJob] = useState<JobDetail | null>(null)
   const [busy, setBusy] = useState('')
   const [sent, setSent] = useState<ApplyForgeResult | null>(null)
+  const [audit, setAudit] = useState<AiAudit | null>(null)
+  const [pitch, setPitch] = useState<AiPitch | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -1239,6 +1338,31 @@ function JobDrawer({ id, client, notify, onTailor, onClose, onChanged, threshold
     } catch (e) { notify(applyForgeError(e), true) } finally { setBusy('') }
   }
 
+  async function runAudit() {
+    if (!job) return
+    setBusy('audit')
+    try {
+      const r = await client.aiAudit(job.id)
+      setAudit(r)
+      notify(r.fromAi ? 'AI Deep Audit complete.' : 'Audit complete (rules fallback).')
+    } catch (e) { notify(errText(e), true) } finally { setBusy('') }
+  }
+
+  async function runPitch() {
+    if (!job) return
+    setBusy('pitch')
+    try {
+      const r = await client.aiPitch(job.id)
+      setPitch(r)
+      notify(r.fromAi ? 'AI pitch ready.' : 'Draft pitch ready (rules fallback).')
+    } catch (e) { notify(errText(e), true) } finally { setBusy('') }
+  }
+
+  async function copy(text: string, label: string) {
+    try { await navigator.clipboard.writeText(text); notify(`Copied ${label}.`) }
+    catch { notify(`Could not copy ${label}.`, true) }
+  }
+
   function tailor() {
     if (!job) return
     if (!job.jdText.trim()) { notify('This job has no description text yet.', true); return }
@@ -1246,6 +1370,7 @@ function JobDrawer({ id, client, notify, onTailor, onClose, onChanged, threshold
   }
 
   const next = job ? allowedNextStatuses(job.status) : []
+  void thresholds
 
   return (
     <div className="jr-drawer-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
@@ -1277,7 +1402,7 @@ function JobDrawer({ id, client, notify, onTailor, onClose, onChanged, threshold
 
           <ApplyBlock links={job.links} closed={job.closed} />
 
-          {/* JD Validity & Scam Audit */}
+          {/* JD Validity & Scam Audit + AI Deep Audit & AI Pitch */}
           {(job.checks?.length || job.ghostScore !== undefined) && (
             <section className="jr-audit" aria-label="JD validity and scam audit">
               <div className="jr-audit-head">
@@ -1302,6 +1427,40 @@ function JobDrawer({ id, client, notify, onTailor, onClose, onChanged, threshold
                     </li>
                   ))}
                 </ul>
+              )}
+              <div className="jr-form-actions">
+                <button type="button" className="jr-btn small primary" disabled={busy === 'audit'} onClick={() => void runAudit()}>
+                  <Sparkles size={11} /> {busy === 'audit' ? 'Auditing…' : 'AI Deep Audit'}
+                </button>
+                <button type="button" className="jr-btn small" disabled={busy === 'pitch'} onClick={() => void runPitch()}>
+                  <Bot size={11} /> {busy === 'pitch' ? 'Drafting…' : 'AI Pitch & Prep'}
+                </button>
+              </div>
+              {audit && (
+                <div className="jr-ai-box">
+                  <div className="jr-audit-head">
+                    <b>AI Deep Verdict <Pill tone={audit.fromAi ? 'good' : 'warn'}>{audit.fromAi ? 'AI' : 'Rules fallback'}</Pill></b>
+                    <small className="jr-dim">Confidence {audit.confidence}% · Ghost {audit.ghostRisk}%</small>
+                  </div>
+                  <p>{audit.summary}</p>
+                  {audit.greenFlags.length > 0 && <ul className="jr-checklist">{audit.greenFlags.map((g, i) => <li key={i} className="jr-check-item ok"><CheckCircle2 size={12} aria-hidden="true" /><span>{g}</span></li>)}</ul>}
+                  {audit.redFlags.length > 0 && <ul className="jr-checklist">{audit.redFlags.map((r, i) => <li key={i} className="jr-check-item error"><TriangleAlert size={12} aria-hidden="true" /><span>{r}</span></li>)}</ul>}
+                  {audit.tailorTips.length > 0 && <><b>AI tailoring tips:</b><ul className="jr-reqs">{audit.tailorTips.map((t, i) => <li key={i}>{t}</li>)}</ul></>}
+                </div>
+              )}
+              {pitch && (
+                <div className="jr-ai-box">
+                  <div className="jr-audit-head">
+                    <b>AI Pitch &amp; Interview Prep <Pill tone={pitch.fromAi ? 'good' : 'warn'}>{pitch.fromAi ? 'AI' : 'Rules fallback'}</Pill></b>
+                    <button type="button" className="jr-link" onClick={() => void copy(pitch.recruiterNote, 'recruiter note')}>
+                      <Copy size={11} className="jr-inline-ico" aria-hidden="true" /> Copy DM note
+                    </button>
+                  </div>
+                  <small className="jr-dim"><b>Subject:</b> {pitch.subject}</small>
+                  <pre>{pitch.recruiterNote}</pre>
+                  <pre>{pitch.coverBlurb}</pre>
+                  {pitch.interviewFocus.length > 0 && <><b>Likely interview focus:</b><ul className="jr-reqs">{pitch.interviewFocus.map((t, i) => <li key={i}>{t}</li>)}</ul></>}
+                </div>
               )}
               {job.whyNotHigher && job.whyNotHigher.length > 0 && (
                 <div className="jr-why-box">

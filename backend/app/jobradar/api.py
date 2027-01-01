@@ -720,7 +720,11 @@ async def _do_scan(st: JobRadarState, request: Request, url: str, label: str = "
     now = st.scheduler.now()
     since = now
     try:
-        res = await scan_website(url, http, src_ctx, since, max_pages=max_pages)
+        llm, _ = await st.runner.llm()
+    except Exception:  # noqa: BLE001
+        llm = None
+    try:
+        res = await scan_website(url, http, src_ctx, since, max_pages=max_pages, llm=llm)
     except SourceError as e:
         if save_watch:
             st.store.upsert_career_site(url, label=label, last_scanned_at=now, last_job_count=0, last_status="failed")
@@ -976,6 +980,83 @@ async def analytics(st: JobRadarState = S):
         "sources": sources_out,
         "facets": _compute_facets(st, items, now),
     }
+
+
+# ---------- AI copilot (NL search, deep audit, pitch, daily brief) ----------
+
+class ParseQueryReq(BaseModel):
+    query: str = Field(min_length=1, max_length=300)
+
+
+async def _safe_llm(st: JobRadarState):
+    try:
+        llm, _ = await st.runner.llm()
+        return llm
+    except Exception:  # noqa: BLE001
+        return None
+
+
+@router.post("/ai/parse-query", dependencies=[Depends(rate_limit)])
+async def ai_parse_query(body: ParseQueryReq, st: JobRadarState = S):
+    """Converts a natural-language search request into structured Job Radar filters."""
+    from .ai_copilot import parse_nl_query
+
+    llm = await _safe_llm(st)
+    filters = st.store.get_settings().filters
+    return await parse_nl_query(llm, body.query, filters)
+
+
+@router.post("/ai/brief", dependencies=[Depends(rate_limit)])
+async def ai_daily_brief(st: JobRadarState = S):
+    """Generates a daily AI Career Copilot brief across all buckets (top picks, risky skips, skill gap, plan)."""
+    from .ai_copilot import generate_daily_brief
+
+    now = st.scheduler.now()
+    filters = st.store.get_settings().filters
+    items = _all_enriched(st, filters, now)
+    facets = _compute_facets(st, items, now)
+    llm = await _safe_llm(st)
+    return await generate_daily_brief(llm, items, facets, filters)
+
+
+@router.post("/jobs/{job_id}/ai-audit", dependencies=[Depends(rate_limit)])
+async def ai_audit_job(job_id: str, st: JobRadarState = S):
+    """Deep AI JD validity, ghost-job risk, scam flag, and tailoring audit for one job."""
+    from .ai_copilot import audit_job_with_ai
+    from .validator import validate_and_classify
+
+    job = _job_or_404(st.store, job_id)
+    now = st.scheduler.now()
+    filters = st.store.get_settings().filters
+    base_val = validate_and_classify(
+        job, filters, now,
+        match_cutoff=max(75, filters.thresholds.match),
+        good_cutoff=min(50, filters.thresholds.review),
+    )
+    llm = await _safe_llm(st)
+    return await audit_job_with_ai(llm, job, base_val, filters)
+
+
+@router.post("/jobs/{job_id}/ai-pitch", dependencies=[Depends(rate_limit)])
+async def ai_pitch_job(job_id: str, st: JobRadarState = S):
+    """Generates a tailored email subject, recruiter DM note (<=280 chars), cover blurb, and interview focus."""
+    from .ai_copilot import generate_job_pitch
+
+    job = _job_or_404(st.store, job_id)
+    filters = st.store.get_settings().filters
+    llm = await _safe_llm(st)
+    return await generate_job_pitch(llm, job, filters)
+
+
+# ---------- Job Search Engine SDK info ----------
+
+@router.get("/sdk/info")
+async def sdk_info(request: Request, st: JobRadarState = S):
+    """Returns ready-to-use Python SDK setup snippet, CLI commands, and live key readiness."""
+    from .sdk import sdk_status_summary
+
+    s: Settings = request.app.state.settings
+    return sdk_status_summary(s, st.store)
 
 
 def error_json(kind: str, message: str, status: int) -> JSONResponse:  # pragma: no cover - helper for Kindred

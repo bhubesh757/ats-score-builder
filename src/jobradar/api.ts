@@ -2,17 +2,19 @@ import { z } from 'zod'
 import { workspaceSecret } from '../lib/workspace'
 import { getApiBase } from '../api/client'
 import {
-  ApplyForgeResultSchema, BulkStatusResultSchema, CheckLinksResultSchema, DigestSchema, EnableFreeResultSchema,
-  ExpandedRolesSchema, FitCheckSchema, JobDetailSchema, JobListSchema, JobRadarAnalyticsSchema, MarkSentResultSchema,
-  PeopleSchema, PreviewResultSchema, ProfileSuggestionSchema, RunDetailSchema, RunListSchema, SavedViewListSchema,
-  SavedViewSchema, ScanWebsiteResultSchema, SearchAllResultSchema, SettingsSchema, SkillGapsSchema,
+  AiAuditSchema, AiBriefSchema, AiPitchSchema, ApplyForgeResultSchema, BulkStatusResultSchema, CheckLinksResultSchema,
+  DigestSchema, EnableFreeResultSchema, ExpandedRolesSchema, FitCheckSchema, JobDetailSchema, JobListSchema,
+  JobRadarAnalyticsSchema, MarkSentResultSchema, ParsedQuerySchema, PeopleSchema, PreviewResultSchema,
+  ProfileSuggestionSchema, RunDetailSchema, RunListSchema, SavedViewListSchema, SavedViewSchema,
+  ScanWebsiteResultSchema, SdkInfoSchema, SearchAllResultSchema, SettingsSchema, SkillGapsSchema,
   SourceCoverageSchema, SourceHealthSchema, StartRunResultSchema, StatusSchema, WatchlistListSchema,
   WatchlistSiteSchema,
-  type ApplyForgeResult, type BulkStatusResult, type CheckLinksResult, type Digest, type EnableFreeResult,
-  type ExpandedRoles, type Filters, type FitCheck, type JobDetail, type JobList, type JobRadarAnalytics,
-  type JobStatus, type JobsQuery, type MarkSentResult, type People, type PreviewResult, type ProfileSuggestion,
-  type RunDetail, type RunList, type SavedView, type ScanWebsiteResult, type SearchAllResult, type Settings,
-  type SkillGaps, type SourceCoverage, type SourceHealth, type StartRunResult, type Status, type WatchlistSite,
+  type AiAudit, type AiBrief, type AiPitch, type ApplyForgeResult, type BulkStatusResult, type CheckLinksResult,
+  type Digest, type EnableFreeResult, type ExpandedRoles, type Filters, type FitCheck, type JobDetail, type JobList,
+  type JobRadarAnalytics, type JobStatus, type JobsQuery, type MarkSentResult, type ParsedQuery, type People,
+  type PreviewResult, type ProfileSuggestion, type RunDetail, type RunList, type SavedView, type ScanWebsiteResult,
+  type SdkInfo, type SearchAllResult, type Settings, type SkillGaps, type SourceCoverage, type SourceHealth,
+  type StartRunResult, type Status, type WatchlistSite,
 } from './types'
 
 export const JOBRADAR_PATH = '/api/jobradar'
@@ -182,6 +184,16 @@ export function createJobRadarClient(opts: JobRadarOptions = {}) {
       request('POST', '/sources/enable-free', EnableFreeResultSchema, opts),
     expandRoles: (title: string, skills: string[] = [], location = ''): Promise<ExpandedRoles> =>
       request('POST', '/ai/expand-roles', ExpandedRolesSchema, opts, { title, skills, location }),
+    parseQuery: (query: string): Promise<ParsedQuery> =>
+      request('POST', '/ai/parse-query', ParsedQuerySchema, opts, { query }),
+    dailyBrief: (): Promise<AiBrief> =>
+      request('POST', '/ai/brief', AiBriefSchema, opts),
+    aiAudit: (id: string): Promise<AiAudit> =>
+      request('POST', `/jobs/${enc(id)}/ai-audit`, AiAuditSchema, opts),
+    aiPitch: (id: string): Promise<AiPitch> =>
+      request('POST', `/jobs/${enc(id)}/ai-pitch`, AiPitchSchema, opts),
+    sdkInfo: (): Promise<SdkInfo> =>
+      request('GET', '/sdk/info', SdkInfoSchema, opts),
 
     getDigest: (): Promise<Digest> => request('GET', '/digest', DigestSchema, opts),
     markDigestSent: (): Promise<MarkSentResult> => request('POST', '/digest/mark-sent', MarkSentResultSchema, opts),

@@ -191,6 +191,7 @@ async def scan_website(
     since: datetime,
     *,
     max_pages: int = MAX_SITEMAP_PAGES,
+    llm: Any = None,
 ) -> dict[str, Any]:
     """Scans a company website/careers URL and returns {jobs, steps, detectedAts, warnings}."""
     target = url.strip()
@@ -271,7 +272,12 @@ async def scan_website(
                 found, _ = parse_jsonld_jobs(page, link)
                 if found:
                     jobs += found
-                else:
+                elif llm is not None:
+                    ai_jobs = await _ai_extract(llm, page, link, sp.hostname.split(".")[0].title())
+                    if ai_jobs:
+                        steps.append(f"AI extracted {len(ai_jobs)} job(s) from {link}")
+                        jobs += ai_jobs
+                if not found and llm is None:
                     text = html_to_text(page)[:4000]
                     title = sp.hostname
                     tm = re.search(r"<title[^>]*>(.*?)</title>", page, re.I | re.S)
@@ -281,6 +287,13 @@ async def scan_website(
                                        description=text, posted_at=None))
             except SourceError as e:
                 warnings.append(f"Skipped {link}: {e.text}")
+
+    # 4b. AI extraction fallback on main careers page when ATS/JSON-LD/sitemap yielded nothing
+    if not jobs and html and llm is not None:
+        ai_jobs = await _ai_extract(llm, html, target, sp.hostname.split(".")[0].title())
+        if ai_jobs:
+            steps.append(f"AI extracted {len(ai_jobs)} job opening(s) directly from page text")
+            jobs += ai_jobs
 
     # 5. Final fallback: return the scanned page itself so user gets feedback instead of silent empty run
     if not jobs and html:
@@ -295,3 +308,9 @@ async def scan_website(
         steps.append("Scan finished with no readable pages")
 
     return {"url": target, "jobs": jobs, "steps": steps, "detectedAts": detected_ats, "warnings": warnings}
+
+
+async def _ai_extract(llm: Any, html: str, page_url: str, fallback_company: str) -> list[RawJob]:
+    from .ai_copilot import extract_jobs_from_html_ai
+
+    return await extract_jobs_from_html_ai(llm, html, page_url, fallback_company)

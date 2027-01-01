@@ -452,6 +452,79 @@ export const JobRadarAnalyticsSchema = z.object({
 })
 export type JobRadarAnalytics = z.infer<typeof JobRadarAnalyticsSchema>
 
+/* ---------- AI Copilot & SDK setup ---------- */
+
+export const ParsedQuerySchema = z.object({
+  q: str,
+  searchTitle: str,
+  location: str,
+  bucket: z.enum(['', 'today', 'strong', 'good', 'stretch', 'low', 'needs_jd', 'invalid']).default(''),
+  validity: z.enum(['', 'valid', 'caution', 'needs_jd', 'invalid']).default(''),
+  workMode: z.enum(['', 'remote', 'hybrid', 'onsite']).default(''),
+  maxAgeDays: optNum,
+  minScore: optNum,
+  directOnly: z.boolean().default(false),
+  hideClosed: z.boolean().default(false),
+  sort: z.enum(['newest', 'score', 'ghost', 'seen', 'company']).default('newest'),
+  explanation: str,
+  fromAi: z.boolean(),
+})
+export type ParsedQuery = z.infer<typeof ParsedQuerySchema>
+
+export const AiAuditSchema = z.object({
+  verdict: z.enum(['valid', 'caution', 'needs_jd', 'invalid']),
+  confidence: num,
+  ghostRisk: num,
+  isScamRisk: z.boolean(),
+  summary: str,
+  redFlags: z.array(z.string()).default([]),
+  greenFlags: z.array(z.string()).default([]),
+  whyNotHigher: z.array(z.string()).default([]),
+  tailorTips: z.array(z.string()).default([]),
+  fromAi: z.boolean(),
+})
+export type AiAudit = z.infer<typeof AiAuditSchema>
+
+export const AiPitchSchema = z.object({
+  subject: str,
+  recruiterNote: str,
+  coverBlurb: str,
+  interviewFocus: z.array(z.string()).default([]),
+  fromAi: z.boolean(),
+})
+export type AiPitch = z.infer<typeof AiPitchSchema>
+
+export const AiBriefSchema = z.object({
+  headline: str,
+  topPicks: z.array(z.object({
+    id: z.string(),
+    title: str,
+    company: str,
+    score: num,
+    reason: str,
+  })).default([]),
+  skipOrCaution: z.array(z.string()).default([]),
+  topSkillGap: str,
+  actionPlan: z.array(z.string()).default([]),
+  fromAi: z.boolean(),
+})
+export type AiBrief = z.infer<typeof AiBriefSchema>
+
+export const SdkInfoSchema = z.object({
+  sdkModule: z.string(),
+  cliModule: z.string(),
+  envVars: z.array(z.object({
+    name: z.string(),
+    configured: z.boolean(),
+    purpose: str,
+  })).default([]),
+  freeSourcesAlwaysOn: z.array(z.string()).default([]),
+  watchlistCount: num,
+  pythonSnippet: str,
+  cliCommands: z.array(z.string()).default([]),
+})
+export type SdkInfo = z.infer<typeof SdkInfoSchema>
+
 export type JobSort = 'score' | 'newest' | 'seen' | 'company' | 'ghost'
 
 /** Query for GET /jobs. Empty values are left out of the query string. */
