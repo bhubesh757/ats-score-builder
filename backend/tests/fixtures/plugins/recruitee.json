@@ -1,0 +1,38 @@
+{
+ "offers": [
+  {
+   "title": "Compliance Agent (EDD)",
+   "careers_url": "https://careers.bunq.com/o/compliance-agent-edd",
+   "company_name": "bunq",
+   "location": "İstanbul, İstanbul, Türkiye",
+   "remote": false,
+   "description": "<p>At bunq, we want banking to be easy and safe. That means protecting our users from unusual activities, without getting in their way. As a <strong>Compliance Agent (EDD)</strong>, you’re the person making sure that happens: helping users bank with peace of mind while keeping us ready for regulator",
+   "requirements": "<ul><li><p>You’ve handled complex CDD and EDD cases before, whether at a neobank, fintech, payment provider, outsourcing firm, or a big bank.</p></li><li><p>You don’t just tick boxes. You check if a document is real and enough, and you can back up your decision with a clear risk-based reason.</p></l",
+   "published_at": "2026-12-31 08:41:59 UTC",
+   "salary": {
+    "max": null,
+    "min": null,
+    "period": null,
+    "currency": null
+   },
+   "id": 2894072
+  },
+  {
+   "title": "Branch Manager, France",
+   "careers_url": "https://careers.bunq.com/o/branch-manager-france",
+   "company_name": "bunq",
+   "location": "Paris, Île-de-France, France",
+   "remote": false,
+   "description": "<p style=\"text-align:start;\">At bunq, we're on a mission to Make Life Easy for our users by creating the most user-centric banking experience out there. In France, that means becoming a bank that's truly here, not just on paper.</p><p style=\"text-align:start;\">That's where you come in. As our&nbsp;<",
+   "requirements": "<ul><li><p>You've been the primary named contact for a financial regulator, and know what the ACPR expects in practice.</p></li><li><p>You've delivered a regulated entity setup, license change or passporting project to a hard external deadline.</p></li><li><p>You know French AML/CFT requirements in ",
+   "published_at": "2026-12-15 10:26:39 UTC",
+   "salary": {
+    "max": null,
+    "min": null,
+    "period": null,
+    "currency": null
+   },
+   "id": 2867588
+  }
+ ]
+}

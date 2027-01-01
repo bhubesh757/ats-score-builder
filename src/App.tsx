@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDownToLine, ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronDown,
   CircleHelp, FileText, History, Trash2, FileUp, Gauge, Info, LockKeyhole, Moon, MoreHorizontal,
-  Mail, PackageOpen, PencilLine, RotateCcw, Settings2, ShieldCheck, Sparkles, X,
+  Mail, PackageOpen, PencilLine, Radar, RotateCcw, Settings2, ShieldCheck, Sparkles, X,
   Sun,
 } from 'lucide-react'
 import {
@@ -21,6 +21,7 @@ import { MIME, saveBlob } from './lib/download'
 import { loadLocalKeys, loadSettings, loadTheme, migrateModel, saveTheme, type Theme } from './lib/storage'
 import { modelForProvider } from './lib/providers'
 import { ParseError, parseHealth, parseResumeFile } from './parse'
+import JobRadar, { type TailorJob } from './jobradar/JobRadar'
 import { CATEGORY_LABELS, type Category } from './score/weights'
 
 const startingResume = `MAYA PATEL\nProduct Designer\nSan Francisco, CA  ·  maya.patel@email.com  ·  linkedin.com/in/mayapatel\n\nSUMMARY\nProduct designer with 5 years of experience creating thoughtful, accessible digital products. I turn complex user needs into clear interfaces and partner with engineering to bring ideas to life.\n\nEXPERIENCE\nSenior Product Designer  ·  Northstar Labs  ·  2022 — Present\n• Led redesign of the onboarding journey, improving activation by 28% across web and mobile.\n• Partnered with 8 engineers and product leads to ship an accessible component library used by 4 teams.\n• Ran 30+ customer interviews and usability sessions to shape the product roadmap.\n\nProduct Designer  ·  Fieldwork  ·  2020 — 2022\n• Designed end-to-end workflows for a B2B analytics platform with 12k monthly active users.\n• Reduced support requests by 18% through research-led improvements to information architecture.\n\nSKILLS\nFigma · Prototyping · User research · Design systems · Accessibility · Interaction design · FigJam · HTML/CSS\n\nEDUCATION\nBFA, Interaction Design  ·  California College of the Arts  ·  2016 — 2020`
@@ -58,6 +59,10 @@ function App() {
   const [activeTab, setActiveTab] = useState('Diff')
   const [checkedGaps, setCheckedGaps] = useState<string[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [view, setView] = useState<'ats' | 'radar'>('ats')
+  // Job Radar stays mounted once opened, so its tab, filters and unsaved edits survive a visit to Resume match.
+  const [radarOpened, setRadarOpened] = useState(false)
+  useEffect(() => { if (view === 'radar') setRadarOpened(true) }, [view])
   const [menuOpen, setMenuOpen] = useState(false)
   const [initial] = useState(loadSettings)
   const [target, setTarget] = useState(initial.target)
@@ -218,6 +223,27 @@ function App() {
     setToastError(isError)
     window.clearTimeout(toastTimer.current)
     toastTimer.current = window.setTimeout(() => setToast(''), isError ? 7000 : 3000)
+  }
+
+  function tailorFromRadar(job: TailorJob) {
+    setJdText(job.jdText)
+    setCompany(job.company)
+    setJobUrl(job.url)
+    resetResults()
+    setView('ats')
+    notify('JD loaded from Job Radar. Score it against your resume.')
+  }
+
+  /** Shows a Job Radar fit check as the full report; nothing is run again. */
+  function openAnalysisFromRadar(job: TailorJob, state: AnalysisState) {
+    setJdText(state.jdText)
+    setCompany(job.company)
+    setJobUrl(job.url)
+    resetResults()
+    setAnalysis(state)
+    setHistoryId(null)
+    setView('ats')
+    notify(`Full report for ${job.title}.`)
   }
 
   function resetResults() {
@@ -391,30 +417,43 @@ function App() {
     <div className="format-buttons">{FORMATS.map((f) => <button key={f.id} type="button" onClick={() => downloadResume(f.id)} aria-label={`Download tailored resume as ${f.label}`}>{f.label}</button>)}</div>
   </div>
 
+  const topbar = (
+    <header className="topbar">
+      <a className="wordmark" href="#top"><span className="brand-leaf small">k</span> kindred</a>
+      <div className="topbar-right">
+        <span className="workspace-label"><span className="online-dot" /> Personal workspace</span>
+        <button className="theme-toggle" type="button" onClick={toggleTheme} aria-pressed={theme === 'dark'} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}>
+          {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}<span>{theme === 'light' ? 'Dark mode' : 'Light mode'}</span>
+        </button>
+        <button className="avatar" aria-label="Open settings" onClick={() => setSettingsOpen(true)}>M</button>
+      </div>
+    </header>
+  )
+
   return (
     <div className="app-shell" data-theme={theme}>
       <aside className="rail">
         <div className="brand-mark"><span className="brand-leaf">k</span></div>
         <div className="rail-tools">
-          <button className="rail-button active" aria-label="Resume match"><Gauge size={19} /></button>
-          <button className="rail-button" aria-label="Resume files" onClick={() => notify('Your resume library is coming soon.')}><FileText size={19} /></button>
-          <button className="rail-button" aria-label="Help" onClick={() => notify('This score is an estimate, not a hiring guarantee.')}><CircleHelp size={19} /></button>
+          <button className={`rail-button${view === 'ats' ? ' active' : ''}`} aria-label="Resume match" title="Resume match" onClick={() => setView('ats')}><Gauge size={19} /></button>
+          <button className={`rail-button${view === 'radar' ? ' active' : ''}`} aria-label="Job Radar" title="Job Radar" onClick={() => setView('radar')}><Radar size={19} /></button>
+          <button className="rail-button" aria-label="Resume files" title="Resume files" onClick={() => notify('Your resume library is coming soon.')}><FileText size={19} /></button>
+          <button className="rail-button" aria-label="Help" title="Help" onClick={() => notify('This score is an estimate, not a hiring guarantee.')}><CircleHelp size={19} /></button>
         </div>
         <button className="rail-button" aria-label="History" title="History" onClick={openHistoryList}><History size={19} /></button>
-        <button className="rail-button rail-bottom" aria-label="Settings" onClick={() => setSettingsOpen(true)}><Settings2 size={19} /></button>
+        <button className="rail-button rail-bottom" aria-label="Settings" title="Settings" onClick={() => setSettingsOpen(true)}><Settings2 size={19} /></button>
       </aside>
 
+      {radarOpened && <main className="workspace" hidden={view !== 'radar'}>
+        {topbar}
+        <JobRadar onTailor={tailorFromRadar} notify={notify} onOpenAnalysis={openAnalysisFromRadar}
+          resume={{ text: resumeText, name: resumeName, isSample: resumeText === startingResume, target,
+            llm: { provider: provider ?? undefined, model, apiKey: currentSettings().apiKey } }}
+          onUpload={() => setView('ats')} onOpenPreferences={() => setSettingsOpen(true)} />
+      </main>}
+      {view === 'ats' && (
       <main className="workspace">
-        <header className="topbar">
-          <a className="wordmark" href="#top"><span className="brand-leaf small">k</span> kindred</a>
-          <div className="topbar-right">
-            <span className="workspace-label"><span className="online-dot" /> Personal workspace</span>
-            <button className="theme-toggle" type="button" onClick={toggleTheme} aria-pressed={theme === 'dark'} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}>
-              {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}<span>{theme === 'light' ? 'Dark mode' : 'Light mode'}</span>
-            </button>
-            <button className="avatar" aria-label="Open settings" onClick={() => setSettingsOpen(true)}>M</button>
-          </div>
-        </header>
+        {topbar}
 
         <section className="intro" id="top">
           <div>
@@ -585,6 +624,7 @@ function App() {
         </section>
         <footer className="page-footer"><span>Made for honest, human job searches.</span><span>Kindred <i>·</i> Your work, in your words.</span></footer>
       </main>
+      )}
 
       {historyOpen && <div className="modal-backdrop" onClick={(event) => event.target === event.currentTarget && setHistoryOpen(false)}><section className="settings-modal history-modal" role="dialog" aria-modal="true" aria-labelledby="history-title"><div className="modal-head"><div><div className="eyebrow"><span className="eyebrow-line" /> HISTORY</div><h2 id="history-title">Your role packs.</h2><p>{serverStore ? 'Runs saved in this workspace, newest first.' : 'History needs the server database, which is not available.'}</p></div><button className="icon-button" onClick={() => setHistoryOpen(false)} aria-label="Close history"><X size={18} /></button></div>{serverStore && (historyItems.length ? <ul className="history-list">{historyItems.map((h) => <li key={h.id} className={h.id === historyId ? 'current' : ''}><button className="history-open" onClick={() => openHistoryItem(h.id)}><b>{h.roleTitle || 'Untitled role'}{h.company ? ` · ${h.company}` : ''}</b><small>{new Date(h.createdAt).toLocaleString()} · score {h.scoreBefore ?? '–'}{h.scoreAfter != null ? ` → ${h.scoreAfter}` : ''}</small></button><button className="icon-button" aria-label={`Delete ${h.roleTitle}`} onClick={() => deleteHistoryItem(h.id)}><Trash2 size={15} /></button></li>)}</ul> : <p className="modal-hint">Nothing saved yet. Score a resume and it appears here.</p>)}</section></div>}
       {settingsOpen && <Preferences

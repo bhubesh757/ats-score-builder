@@ -1,0 +1,42 @@
+{
+ "enabled": true,
+ "paused": false,
+ "schedulerRunning": false,
+ "schedule": {
+  "hours": [
+   0,
+   6,
+   12,
+   18
+  ],
+  "timezone": "Asia/Kolkata"
+ },
+ "lastRun": {
+  "id": 1,
+  "trigger": "schedule",
+  "status": "success",
+  "startedAt": "2026-12-31T06:30:00+00:00",
+  "finishedAt": "2026-12-31T06:30:00+00:00",
+  "durationMs": 0,
+  "fetched": 18,
+  "newJobs": 16,
+  "matched": 3,
+  "error": ""
+ },
+ "lastSuccessAt": "2026-12-31T06:30:00+00:00",
+ "nextRunAt": null,
+ "activeRunId": null,
+ "alerts": [],
+ "totals": {
+  "runs": 1,
+  "success": 1,
+  "partial": 0,
+  "failed": 0,
+  "interrupted": 0,
+  "skipped": 0
+ },
+ "llm": {
+  "provider": "mock",
+  "model": "mock"
+ }
+}

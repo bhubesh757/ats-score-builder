@@ -1,0 +1,45 @@
+{
+ "items": [
+  {
+   "skill": "Linux",
+   "count": 2
+  },
+  {
+   "skill": "RAG",
+   "count": 2
+  },
+  {
+   "skill": "scripting",
+   "count": 1
+  },
+  {
+   "skill": "Kubernetes",
+   "count": 1
+  },
+  {
+   "skill": "Prometheus",
+   "count": 1
+  },
+  {
+   "skill": "incident management",
+   "count": 1
+  },
+  {
+   "skill": "Terraform",
+   "count": 1
+  },
+  {
+   "skill": "Java",
+   "count": 1
+  },
+  {
+   "skill": "AWS",
+   "count": 1
+  },
+  {
+   "skill": "Git",
+   "count": 1
+  }
+ ],
+ "basedOn": 5
+}

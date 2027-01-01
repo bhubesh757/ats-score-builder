@@ -1,0 +1,160 @@
+{
+ "items": [
+  {
+   "id": "remotive",
+   "name": "Remotive",
+   "kind": "source",
+   "origin": "builtin",
+   "description": "Remote jobs from Remotive.",
+   "version": 1,
+   "configSchema": {
+    "type": "object",
+    "properties": {
+     "search": {
+      "type": "string",
+      "title": "Search",
+      "default": "python"
+     },
+     "limit": {
+      "type": "integer",
+      "title": "Max jobs",
+      "minimum": 1,
+      "maximum": 500,
+      "default": 100
+     }
+    }
+   },
+   "network": [
+    "remotive.com"
+   ],
+   "attribution": "Jobs from Remotive",
+   "experimental": false,
+   "secrets": []
+  },
+  {
+   "id": "adzuna",
+   "name": "Adzuna",
+   "kind": "source",
+   "origin": "builtin",
+   "description": "Jobs from the Adzuna API.",
+   "version": 1,
+   "configSchema": {
+    "type": "object",
+    "properties": {
+     "country": {
+      "type": "string",
+      "title": "Country",
+      "default": "in"
+     }
+    }
+   },
+   "network": [
+    "api.adzuna.com"
+   ],
+   "attribution": "Jobs by Adzuna",
+   "experimental": false,
+   "secrets": [
+    {
+     "name": "appId",
+     "label": "App ID",
+     "required": true,
+     "set": true,
+     "fromEnv": false
+    },
+    {
+     "name": "appKey",
+     "label": "App key",
+     "required": true,
+     "set": false,
+     "fromEnv": true
+    }
+   ]
+  },
+  {
+   "id": "location_filter",
+   "name": "Location filter",
+   "kind": "step",
+   "origin": "builtin",
+   "description": "Keep jobs in your locations.",
+   "version": 1,
+   "configSchema": {
+    "type": "object",
+    "properties": {
+     "locations": {
+      "type": "array",
+      "title": "Locations",
+      "items": {
+       "type": "string"
+      },
+      "default": []
+     },
+     "remoteOnly": {
+      "type": "boolean",
+      "title": "Remote only",
+      "default": false
+     }
+    }
+   },
+   "network": [],
+   "attribution": "",
+   "experimental": false,
+   "secrets": []
+  },
+  {
+   "id": "dedupe",
+   "name": "Dedupe",
+   "kind": "step",
+   "origin": "builtin",
+   "description": "Merge the same job from several sources.",
+   "version": 1,
+   "configSchema": {
+    "type": "object",
+    "properties": {}
+   },
+   "network": [],
+   "attribution": "",
+   "experimental": false,
+   "secrets": []
+  },
+  {
+   "id": "store",
+   "name": "Store",
+   "kind": "output",
+   "origin": "builtin",
+   "description": "Save jobs so they appear in Jobs.",
+   "version": 1,
+   "configSchema": {
+    "type": "object",
+    "properties": {}
+   },
+   "network": [],
+   "attribution": "",
+   "experimental": false,
+   "secrets": []
+  },
+  {
+   "id": "custom.himalayas-custom",
+   "name": "Himalayas custom",
+   "kind": "source",
+   "origin": "custom",
+   "description": "",
+   "version": 1,
+   "configSchema": {
+    "type": "object",
+    "properties": {
+     "q": {
+      "type": "string",
+      "title": "Keyword",
+      "default": "python"
+     }
+    }
+   },
+   "network": [
+    "himalayas.app"
+   ],
+   "attribution": "",
+   "experimental": false,
+   "secrets": []
+  }
+ ]
+}

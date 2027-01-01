@@ -1,6 +1,6 @@
 [project]
 name = "ats-score-builder-api"
-version = "0.4.1"
+version = "0.7.0"
 description = "AI-calls-only backend for the ATS score builder (Gemini client, prompts, fabrication guard)."
 requires-python = ">=3.12"
 dependencies = [
@@ -24,6 +24,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = ["live: calls the real job APIs; runs only with JOBRADAR_LIVE=1"]
 
 [tool.uv]
 package = false

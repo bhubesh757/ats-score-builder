@@ -1,0 +1,12 @@
+[
+ {"id": "bp-1", "text": "GenAI Engineer", "hostedUrl": "https://jobs.lever.co/brightpath/bp-1", "createdAt": 1798653600000,
+  "categories": {"location": "Hyderabad, India"},
+  "descriptionPlain": "Brightpath builds AI copilots for support teams.",
+  "lists": [{"text": "Requirements", "content": "<li>2+ years of experience</li><li>Python, FastAPI, REST APIs</li><li>LLM, RAG, prompt engineering</li><li>Docker</li>"},
+            {"text": "Nice to have", "content": "<li>LangGraph, MCP</li>"}]},
+ {"id": "bp-2", "text": "Frontend Developer (React)", "hostedUrl": "https://jobs.lever.co/brightpath/bp-2", "createdAt": 1798650000000,
+  "categories": {"location": "Hyderabad, India"}, "descriptionPlain": "React, TypeScript, Figma. 1-3 years of experience."},
+ {"id": "bp-3", "text": "Python Developer", "hostedUrl": "https://jobs.lever.co/brightpath/bp-3", "createdAt": 1798621200000,
+  "categories": {"location": "Pune, India"},
+  "descriptionPlain": "Requirements: 1-3 years of experience. Python, PowerShell, SQL, REST APIs, automation and Linux. Nice to have: Azure."}
+]

@@ -1,0 +1,12 @@
+{
+ "items": [
+  {
+   "source": "samples",
+   "lastStatus": "ok",
+   "consecutiveFailures": 0,
+   "consecutiveZero": 0,
+   "healthy": true,
+   "message": "ok"
+  }
+ ]
+}

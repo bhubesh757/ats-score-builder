@@ -1,0 +1,23 @@
+{
+ "ok": true,
+ "error": null,
+ "total": 37,
+ "durationMs": 812,
+ "llmCalls": 0,
+ "preview": null,
+ "logs": [],
+ "items": [
+  {
+   "source": "remotive",
+   "url": "https://remotive.com/remote-jobs/x",
+   "title": "Python Engineer",
+   "company": "Acme",
+   "location": "Remote",
+   "description": "Build APIs",
+   "postedAt": "2026-12-30T10:00:00+00:00",
+   "salary": "",
+   "decision": null,
+   "note": ""
+  }
+ ]
+}

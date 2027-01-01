@@ -1,0 +1,83 @@
+{
+ "id": "cad059665fa8481c66156ad2bebd5bd5",
+ "company": "Northwind Labs",
+ "title": "AI Engineer, Agents",
+ "location": "Remote India",
+ "postedAt": "2026-12-30T15:30:00+00:00",
+ "score": 88,
+ "decision": "match",
+ "rejectReason": "",
+ "reason": "Matched Python, REST APIs, LangChain, LangGraph, MCP; missing RAG, vector database",
+ "status": "shortlisted",
+ "sources": [
+  "sample:greenhouse"
+ ],
+ "links": [
+  {
+   "source": "sample:greenhouse",
+   "url": "https://boards.greenhouse.io/northwindlabs/jobs/1002"
+  }
+ ],
+ "matchedSkills": [
+  "Python",
+  "REST APIs",
+  "LangChain",
+  "LangGraph",
+  "MCP"
+ ],
+ "missingSkills": [
+  "RAG",
+  "vector database"
+ ],
+ "minExperience": 0.0,
+ "salary": "",
+ "closed": false,
+ "applyforgeJobId": null,
+ "firstSeenAt": "2026-12-31T06:30:00+00:00",
+ "lastSeenAt": "2026-12-31T06:30:00+00:00",
+ "jdText": "Build LLM agents.\nRequirements\n- 0-2 years of experience\n- Python, REST APIs\n- LangChain or LangGraph\n- MCP (Model Context Protocol)\nNice to have\n- RAG and vector database",
+ "requirements": {
+  "mustHave": [
+   "Python",
+   "REST APIs",
+   "LangChain",
+   "LangGraph",
+   "MCP"
+  ],
+  "niceToHave": [
+   "RAG",
+   "vector database"
+  ],
+  "matched": [
+   "Python",
+   "REST APIs",
+   "LangChain",
+   "LangGraph",
+   "MCP"
+  ],
+  "gaps": [
+   "RAG",
+   "vector database"
+  ],
+  "minExperience": 0.0
+ },
+ "breakdown": {
+  "skills": 33,
+  "experience": 20,
+  "title": 15,
+  "domain": 15,
+  "company": 5
+ },
+ "events": [
+  {
+   "from": "",
+   "to": "new",
+   "at": "2026-12-31T06:30:00+00:00"
+  },
+  {
+   "from": "new",
+   "to": "shortlisted",
+   "at": "2026-12-31T07:57:25.436968+00:00"
+  }
+ ]
+}

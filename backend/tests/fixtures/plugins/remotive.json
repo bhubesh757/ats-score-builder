@@ -1,0 +1,51 @@
+{
+ "00-warning": "Remotive main domain moved to remotive.com ! Please make your API calls on remotive.com/api/remote-jobs instead of remotive.io now ;) Legacy endpoint remotive.io/api/remote-jobs will be terminated in June 2022. Thank you!",
+ "0-legal-notice": "Legal warning - Hey, thanks for using Remotive's API, we appreciate it! Please note that API documentation and access is granted so that developers can share our jobs further. Please do not submit Remotive jobs to third Party websites, including but not limited to: Jooble, Neuvoo, Google Jobs, Linke",
+ "job-count": 10,
+ "total-job-count": 10,
+ "jobs": [
+  {
+   "id": 2091220,
+   "url": "https://remotive.com/remote-jobs/finance/relentlessly-curious-payments-operations-specialist-2091220",
+   "title": "Relentlessly Curious Payments Operations Specialist",
+   "company_name": "YNAB",
+   "company_logo": "https://remotive.com/job/2091220/logo",
+   "category": "Finance",
+   "tags": [
+    "accounting",
+    "go",
+    "sql",
+    "teaching",
+    "AI/ML",
+    "documentation"
+   ],
+   "job_type": "full_time",
+   "publication_date": "2026-12-17T08:53:56",
+   "candidate_required_location": "USA",
+   "salary": "$75k - $95k",
+   "description": "<div class=\"h2\">About Us</div>\n<p>We’re <a href=\"https://www.ynab.com/\" rel=\"nofollow\">YNAB</a> (“why-nab”), a fintech company with a mission: to help people get good at money so they <a href=\"https://www.amazon.com/dp/B0H2C4F39W?lv=shuf&amp;hvlocphy=9192896&amp;hvnetw=g&amp;mcid=46eb187f31b734f2a6c"
+  },
+  {
+   "id": 2069746,
+   "url": "https://remotive.com/remote-jobs/software-development/tech-lead-full-stack-rails-engineer-2069746",
+   "title": "Tech Lead Full-Stack Rails Engineer",
+   "company_name": "Mitre Media",
+   "company_logo": "https://remotive.com/job/2069746/logo",
+   "category": "Software Development",
+   "tags": [
+    "api",
+    "CSS",
+    "docker",
+    "elasticsearch",
+    "fullstack",
+    "html"
+   ],
+   "job_type": "full_time",
+   "publication_date": "2026-12-14T20:34:41",
+   "candidate_required_location": "USA, Canada, USA timezones",
+   "salary": "$170k - $200k",
+   "description": "<p class=\"h1\" dir=\"ltr\" style=\"line-height: 1.38; background-color: #ffffff; margin-top: 24pt; margin-bottom: 0pt; padding: 0pt 0pt 6pt 0pt;\"><span style=\"color: #000000; font-weight: bold; white-space-collapse: preserve;\">About Mitre Media</span></p>\n<p dir=\"ltr\" style=\"line-height: 1.38; backgroun",
+   "company_logo_url": "https://remotive.com/job/2069746/logo"
+  }
+ ]
+}

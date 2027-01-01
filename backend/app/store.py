@@ -163,6 +163,15 @@ def _valid_uuid(s: str) -> bool:
         return False
 
 
+def _pick_key(provider: str | None, model: str | None, keys: dict) -> tuple[str, str | None, str] | None:
+    """(provider id, model or None, encrypted key) for Job Radar: the workspace's chosen provider if it has a key,
+    else Gemini, else any saved key. The model is kept only when it belongs to the provider picked."""
+    for pid in (provider, "gemini", *keys):
+        if pid and keys.get(pid):
+            return pid, (model if pid == provider else None), keys[pid]
+    return None
+
+
 class MemoryStore:
     kind = "memory"
 
@@ -179,6 +188,15 @@ class MemoryStore:
         s = self.settings.get(ws, {})
         return {"provider": s.get("provider"), "model": s.get("model"), "target": s.get("target"),
                 "hints": self._maps(ws)[1]}
+
+    async def latest_keys(self):
+        out = []
+        for ws in reversed(list(self.settings)):  # insertion order ~ most recently created last
+            s = self.settings[ws]
+            found = _pick_key(s.get("provider"), s.get("model"), self._maps(ws)[0])
+            if found:
+                out.append(found)
+        return out
 
     async def put_settings(self, ws, *, provider, model, target, keys):
         k, h = _apply(*self._maps(ws), keys)
@@ -283,6 +301,19 @@ class PostgresStore:
                  "keys": json.dumps(k), "hints": json.dumps(h),
                  "enc": k.get(LEGACY_KEY_PROVIDER), "hint": h.get(LEGACY_KEY_PROVIDER)},
             )
+
+    async def latest_keys(self):
+        """Saved keys for Job Radar, most recently updated workspace first (see _pick_key)."""
+        async with self.pool.connection() as c:
+            rows = await (await c.execute(
+                "SELECT provider, model, api_keys_enc, key_hints, api_key_enc, key_hint FROM settings "
+                "ORDER BY updated_at DESC LIMIT 20")).fetchall()
+        out = []
+        for r in rows:
+            found = _pick_key(r[0], r[1], _key_maps(r[2], r[3], r[4], r[5])[0])
+            if found:
+                out.append(found)
+        return out
 
     async def get_key_enc(self, ws, provider=LEGACY_KEY_PROVIDER):
         async with self.pool.connection() as c:

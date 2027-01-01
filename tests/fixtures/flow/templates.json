@@ -1,0 +1,214 @@
+{
+ "items": [
+  {
+   "template": "http_json",
+   "name": "HTTP JSON",
+   "description": "Read jobs from a JSON API.",
+   "kind": "source",
+   "starter": {
+    "name": "My API source",
+    "description": "",
+    "configSchema": {
+     "type": "object",
+     "properties": {
+      "q": {
+       "type": "string",
+       "title": "Keyword",
+       "default": "python"
+      }
+     }
+    },
+    "secrets": [],
+    "allowedHosts": [],
+    "spec": {
+     "method": "GET",
+     "url": "https://himalayas.app/jobs/api/search",
+     "query": {
+      "q": "{{config.q}}",
+      "country": "IN"
+     },
+     "items": "jobs[*]",
+     "fields": {
+      "title": "title",
+      "url": "applicationLink",
+      "company": "companyName",
+      "location": "locationRestrictions[*]",
+      "description": "description",
+      "postedAt": "pubDate"
+     },
+     "pagination": {
+      "type": "page",
+      "param": "page",
+      "start": 1,
+      "maxPages": 2
+     }
+    }
+   },
+   "jsonSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "template": "rss",
+   "name": "RSS/Atom",
+   "description": "Read jobs from a feed.",
+   "kind": "source",
+   "starter": {
+    "name": "My feed",
+    "description": "",
+    "configSchema": {
+     "type": "object",
+     "properties": {}
+    },
+    "secrets": [],
+    "allowedHosts": [],
+    "spec": {
+     "url": "https://weworkremotely.com/categories/remote-programming-jobs.rss",
+     "titleSplit": {
+      "separator": ":",
+      "company": "before"
+     }
+    }
+   },
+   "jsonSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "template": "rule",
+   "name": "Rule",
+   "description": "Reject, keep or tag jobs by a condition.",
+   "kind": "step",
+   "starter": {
+    "name": "My rule",
+    "description": "",
+    "configSchema": {
+     "type": "object",
+     "properties": {}
+    },
+    "secrets": [],
+    "allowedHosts": [],
+    "spec": {
+     "when": {
+      "all": [
+       {
+        "field": "title",
+        "op": "contains",
+        "value": [
+         "senior",
+         "staff"
+        ]
+       }
+      ]
+     },
+     "action": "reject",
+     "label": "too senior"
+    }
+   },
+   "jsonSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "template": "ai",
+   "name": "AI",
+   "description": "Ask your model about each job.",
+   "kind": "step",
+   "starter": {
+    "name": "My AI step",
+    "description": "",
+    "configSchema": {
+     "type": "object",
+     "properties": {}
+    },
+    "secrets": [],
+    "allowedHosts": [],
+    "spec": {
+     "prompt": "Is {{job.title}} a backend role?",
+     "output": "label",
+     "labels": [
+      "yes",
+      "no"
+     ],
+     "rejectLabels": [
+      "no"
+     ],
+     "maxCalls": 20
+    }
+   },
+   "jsonSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "template": "webhook",
+   "name": "Webhook",
+   "description": "Post matching jobs to a URL.",
+   "kind": "output",
+   "starter": {
+    "name": "My webhook",
+    "description": "",
+    "configSchema": {
+     "type": "object",
+     "properties": {}
+    },
+    "secrets": [
+     {
+      "name": "webhookUrl",
+      "label": "Webhook URL",
+      "required": true
+     }
+    ],
+    "allowedHosts": [
+     "discord.com"
+    ],
+    "spec": {
+     "url": "{{secrets.webhookUrl}}",
+     "body": {
+      "text": "{{job.title}} {{job.url}}"
+     },
+     "mode": "per_job",
+     "onlyDecisions": [
+      "match"
+     ],
+     "maxPerRun": 10
+    }
+   },
+   "jsonSchema": {
+    "type": "object"
+   }
+  },
+  {
+   "template": "mcp",
+   "name": "MCP server",
+   "description": "Call a tool on a streamable HTTP MCP server.",
+   "kind": "source",
+   "starter": {
+    "name": "My MCP source",
+    "description": "",
+    "configSchema": {
+     "type": "object",
+     "properties": {}
+    },
+    "secrets": [],
+    "allowedHosts": [],
+    "spec": {
+     "url": "https://example.com/mcp",
+     "tool": "search_jobs",
+     "arguments": {
+      "since": "{{since}}"
+     },
+     "mode": "source",
+     "items": "jobs[*]",
+     "fields": {
+      "title": "title",
+      "url": "url"
+     }
+    }
+   },
+   "jsonSchema": {
+    "type": "object"
+   }
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{"count": 4, "results": [
+ {"id": "az-1", "title": "Associate Site Reliability Engineer", "redirect_url": "https://www.adzuna.in/details/az-1",
+  "company": {"display_name": "Northwind Labs"}, "location": {"display_name": "Bengaluru, India"},
+  "created": "2026-12-30T19:00:00Z", "description": "SRE role: Python, Kubernetes, Prometheus, 1-3 years of experience...",
+  "salary_min": 900000, "salary_max": 1400000},
+ {"id": "az-2", "title": "Python Automation Engineer", "redirect_url": "https://www.adzuna.in/details/az-2",
+  "company": {"display_name": "Accenture"}, "location": {"display_name": "Bengaluru, India"},
+  "created": "2026-12-30T11:00:00Z", "description": "Python, PowerShell, 1-3 years of experience."},
+ {"id": "az-3", "title": "SRE Engineer", "redirect_url": "https://www.adzuna.in/details/az-3",
+  "company": {"display_name": "Harbor Analytics"}, "location": {"display_name": "Gurugram, India"},
+  "created": "2026-12-24T09:00:00Z", "description": "Python, Linux, monitoring, 1-2 years of experience."},
+ {"id": "az-4", "title": "AI/ML Engineer", "redirect_url": "https://www.adzuna.in/details/az-4",
+  "company": {"display_name": "Quillstone"}, "location": {"display_name": "Mumbai, India"},
+  "created": "2026-12-30T15:00:00Z", "description": "Machine learning, Python, LLM..."}
+]}

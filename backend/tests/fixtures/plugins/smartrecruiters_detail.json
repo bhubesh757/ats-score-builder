@@ -1,0 +1,91 @@
+{
+ "id": "744000169446499",
+ "name": "Vice President - Customer Success",
+ "uuid": "04cd725a-1be3-42b1-b1c5-95b974c1c03a",
+ "jobId": "8d3818df-d10e-479a-b24a-a560dea1a83e",
+ "jobAdId": "aa13868f-8f95-43e5-b107-3c5929a658d7",
+ "defaultJobAd": false,
+ "refNumber": "P103344",
+ "company": {
+  "name": "Freshworks",
+  "identifier": "Freshworks"
+ },
+ "location": {
+  "city": "London",
+  "region": "England",
+  "country": "gb",
+  "remote": false,
+  "hybrid": true,
+  "hybridDescription": "Onsite schedule is M, W, Th at 79 Hatton Garden",
+  "latitude": "51.5072178",
+  "longitude": "-0.1275862",
+  "fullLocation": "London, England, United Kingdom"
+ },
+ "customField": [
+  {
+   "fieldId": "618bba30fa9dfa25d877c58b",
+   "fieldLabel": "Brands",
+   "valueId": "default",
+   "valueLabel": "Freshworks"
+  },
+  {
+   "fieldId": "COUNTRY",
+   "fieldLabel": "Country/Region",
+   "valueId": "us",
+   "valueLabel": "United States"
+  }
+ ],
+ "releasedDate": "2026-12-30T21:18:52.540Z",
+ "postingUrl": "https://jobs.smartrecruiters.com/Freshworks/744000169446499-vice-president-customer-success",
+ "applyUrl": "https://jobs.smartrecruiters.com/Freshworks/744000169446499-vice-president-customer-success?oga=true",
+ "referralUrl": "https://jobs.smartrecruiters.com/external-referrals/company/Freshworks/publication/04cd725a-1be3-42b1-b1c5-95b974c1c03a?dcr_ci=Freshworks",
+ "jobAd": {
+  "sections": {
+   "companyDescription": {
+    "title": "Company Description",
+    "text": "<p>Software should help a business move as one. But too often, disconnected systems, scattered data, and fragmented workflows get in the way.&#xa0;</p><p><strong>Freshworks is building a better way</strong>: AI-powered, unified service operations that turn complexity into coordinated action. Our pla"
+   },
+   "jobDescription": {
+    "title": "Job Description",
+    "text": "<p>The Customer Success organization ensures our global customers realize measurable business outcomes, scale product adoption, and achieve sustained growth on the Freshworks platform.&#xa0;</p><p><strong>As Vice President of Customer Success Management, you will lead our global Customer Success Man"
+   },
+   "qualifications": {
+    "title": "Qualifications",
+    "text": "<p>What We're Looking For</p><ul><li><p><strong>Track record of delivering measurable NRR and GRR improvement at scale in a multi-product B2B SaaS applications business. Minimum prior revenue responsibility is $250M.</strong></p></li><li><p>15+ years of leadership experience in Customer Success, Acc"
+   },
+   "additionalInformation": {
+    "title": "Additional Information",
+    "text": "<p>This is a hybrid position based in either our San Mateo, Boston or London offices, with an expectation of working onsite three days per week based on the local office schedule. Regular travel is required to support executive customer engagements, strategic business reviews, and onsite meetings.&#"
+   }
+  }
+ },
+ "compensation": {
+  "min": 0,
+  "max": 0,
+  "currency": "USD",
+  "period": "YEARLY"
+ },
+ "active": true,
+ "visibility": "PUBLIC",
+ "industry": {
+  "id": "it_and_services",
+  "label": "Information Technology And Services"
+ },
+ "function": {
+  "id": "other",
+  "label": "Other"
+ },
+ "experienceLevel": {
+  "id": "executive",
+  "label": "Executive"
+ },
+ "typeOfEmployment": {
+  "id": "permanent",
+  "label": "Full-time"
+ },
+ "language": {
+  "code": "en",
+  "label": "English",
+  "labelNative": "English (US)"
+ }
+}

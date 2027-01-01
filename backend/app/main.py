@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,6 +18,16 @@ from .store import KeyBox, PostgresStore
 USAGE_PATHS = {"/api/llm/test", "/api/resume/structure", "/api/jd/analyze", "/api/requirements/fit",
                "/api/analyze", "/api/fix/rewrite", "/api/outreach"}
 
+FIT_PATH = re.compile(r"^/api/jobradar/jobs/[^/]+/fit$")
+
+
+def usage_endpoint(path: str) -> str | None:
+    """The endpoint name to log usage under, or None for routes that make no AI calls."""
+    if path in USAGE_PATHS:
+        return path
+    return "/api/jobradar/jobs/{id}/fit" if FIT_PATH.match(path) else None
+
+
 log = logging.getLogger("ats")
 
 
@@ -27,7 +38,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if s.DATABASE_URL and getattr(app.state, "store", None) is None:
             app.state.store = await PostgresStore.connect(s.DATABASE_URL)
             log.info("storage: postgres")
+        jr = getattr(app.state, "jobradar", None)
+        if jr is not None:
+            jr.store.recover_interrupted()
+            if s.JOBRADAR_SCHEDULER:
+                jr.scheduler.start()
         yield
+        if jr is not None:
+            await jr.scheduler.stop()
         st = getattr(app.state, "store", None)
         if st is not None:
             await st.close()
@@ -37,10 +55,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.store = None
     app.state.keybox = KeyBox(s.SETTINGS_SECRET)
     app.state.limiter = RateLimiter(s.RATE_LIMIT_PER_MINUTE)
+    if s.JOBRADAR_ENABLED:
+        from .jobradar.api import JobRadarState
+        from .jobradar.runner import Runner
+        from .jobradar.scheduler import Scheduler
+        from .jobradar.store import Store
+
+        jr_store = Store(s.JOBRADAR_DB_PATH)
+        jr_runner = Runner(jr_store, s)
+        app.state.jobradar = JobRadarState(jr_store, jr_runner, Scheduler(jr_store, jr_runner))
+
+        async def saved_key():
+            """The most recently saved key in Preferences, decrypted on the server; never logged or returned."""
+            st = app.state.store
+            for pid, model, enc in (await st.latest_keys() if st is not None else []):
+                key = app.state.keybox.open(enc)  # None when it cannot be decrypted (e.g. SETTINGS_SECRET changed)
+                if key:
+                    return pid, model, key
+            return None
+
+        jr_runner.key_lookup = saved_key
 
     app.add_middleware(
-        CORSMiddleware, allow_origins=s.CORS_ORIGINS, allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "X-LLM-Key", "X-LLM-Provider", "X-Workspace"], max_age=600,
+        CORSMiddleware, allow_origins=s.CORS_ORIGINS, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Authorization", "X-LLM-Key", "X-LLM-Provider", "X-Workspace"], max_age=600,
         # Chrome Private Network Access: GitHub Pages (public) calling nova over Tailscale (100.x / ts.net).
         # Only answered for the allowed origins above.
         allow_private_network=True,
@@ -55,7 +93,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def usage_log(request: Request, call_next):
-        if request.url.path not in USAGE_PATHS or request.method != "POST":
+        endpoint = usage_endpoint(request.url.path)
+        if endpoint is None or request.method != "POST":
             return await call_next(request)
         started = time.monotonic()
         response = await call_next(request)
@@ -67,7 +106,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 except ApiError:
                     ws = None
                 await st.log_usage(
-                    ws=ws, endpoint=request.url.path, provider=getattr(request.state, "llm_provider", None),
+                    ws=ws, endpoint=endpoint, provider=getattr(request.state, "llm_provider", None),
                     model=getattr(request.state, "llm_model", None), status=response.status_code,
                     latency_ms=int((time.monotonic() - started) * 1000),
                     error_kind=getattr(request.state, "error_kind", None))
@@ -97,6 +136,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return error_response("server", "Unexpected server error.", 500)
 
     app.include_router(router)
+    from .jobradar.api import router as jobradar_router
+
+    app.include_router(jobradar_router)
     # Optional: serve the built frontend from the same origin (single-container deploy, e.g. on nova).
     if s.STATIC_DIR and Path(s.STATIC_DIR, "index.html").is_file():
         app.mount("/", StaticFiles(directory=s.STATIC_DIR, html=True), name="web")

@@ -17,6 +17,8 @@ COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/app ./app
 COPY --from=web /web/dist ./web
+# Writable home for Job Radar's SQLite file (mount a volume here; it inherits this owner).
+RUN mkdir -p /data && chown nobody:nogroup /data
 USER nobody
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \

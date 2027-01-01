@@ -27,18 +27,26 @@ services:
     build:
       context: ../..
       dockerfile: Dockerfile
-    image: ats-score-builder:0.4.1
+    image: ats-score-builder:0.7.0
     restart: unless-stopped
+    mem_limit: 768m
     env_file:
       - path: .env
         required: false
     environment:
       LLM_PROVIDER: ${LLM_PROVIDER:-openrouter}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3-flash-preview}
       ALLOW_CLIENT_KEYS: "true"
       DATABASE_URL: postgresql://ats:${POSTGRES_PASSWORD}@db:5432/ats
       SETTINGS_SECRET: ${SETTINGS_SECRET:?set SETTINGS_SECRET in deploy/nova/.env}
       CORS_ORIGINS: ${CORS_ORIGINS:-https://bhubesh757.github.io,http://127.0.0.1:8250,http://localhost:8250}
+      # Job Radar: on, database on the jobradar volume. It uses the AI key saved in Preferences. No extra token:
+      # nova is reachable only inside the tailnet. Set JOBRADAR_TOKEN in deploy/nova/.env if that ever changes.
+      JOBRADAR_ENABLED: ${JOBRADAR_ENABLED:-true}
+      JOBRADAR_TOKEN: ${JOBRADAR_TOKEN:-}
+      JOBRADAR_DB_PATH: /data/jobradar.db
+    volumes:
+      - jobradar:/data
     ports:
       - "127.0.0.1:8250:8000"
     read_only: true
@@ -50,3 +58,4 @@ services:
 
 volumes:
   pgdata:
+  jobradar:

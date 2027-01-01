@@ -1,0 +1,118 @@
+{
+ "comments": "Search results come 20 to a page. Pass ?page=2, ?page=3 and so on for more; there is no cursor on search. Cursor pagination (nextCursor) is only on /jobs/api, the browse feed. 13/03/2026: The API has been updated to include the companySlug field in the response.",
+ "updatedAt": 1798694291,
+ "offset": 0,
+ "limit": 20,
+ "totalCount": 7320,
+ "jobs": [
+  {
+   "title": "Senior Mechanical Design Engineer - Consumer Hardware",
+   "excerpt": "Role Title: Senior Mechanical Design Engineer - Consumer Hardware Role Type: Contractor Location: Fully remote Opportunity Snapshot Pay: $90 -$155/hour Duration: Initial phase of 20 part packages; production phase to follow Location: Fully remote, no geographic restrictions You'll need: 8+ years des",
+   "companyName": "micro1",
+   "companySlug": "micro1",
+   "companyLogo": "https://cdn-images.himalayas.app/91oa56akgt3qjqc1nh3uoruub40c",
+   "employmentType": "Contractor",
+   "minSalary": 90,
+   "maxSalary": 155,
+   "salaryPeriod": "hourly",
+   "seniority": [
+    "Senior"
+   ],
+   "currency": "USD",
+   "locationRestrictions": [],
+   "timezoneRestrictions": [
+    -11,
+    -10,
+    -9.5,
+    -9,
+    -8,
+    -7
+   ],
+   "categories": [
+    "Mechanical-Design-Engineer",
+    "Mechanical-Engineer",
+    "Mechanical-Product-Engineer",
+    "Design-Engineer"
+   ],
+   "parentCategories": [
+    "Hardware Engineer"
+   ],
+   "description": "<p><strong>Role Title:</strong> Senior Mechanical Design Engineer - Consumer Hardware</p><p><strong>Role Type:</strong> Contractor</p><p><strong>Location:</strong> Fully remote</p><h3>Opportunity Snapshot</h3><p><strong>Pay:</strong> $90 -$155/hour</p><p><strong>Duration:</strong> Initial phase of 2",
+   "pubDate": 1798637473,
+   "expiryDate": 1802190469,
+   "applicationLink": "https://himalayas.app/companies/micro1/jobs/senior-mechanical-design-engineer-consumer-hardware?utm_source=api",
+   "guid": "https://himalayas.app/companies/micro1/jobs/senior-mechanical-design-engineer-consumer-hardware"
+  },
+  {
+   "title": "Senior QA Tester-2",
+   "excerpt": "About Ascendion Ascendion is a leader in AI-Native platform driven software engineering company that underwrites outcomes, helping businesses innovate faster, smarter, and with greater impact.",
+   "companyName": "Ascendion",
+   "companySlug": "ascendion",
+   "companyLogo": "https://cdn-images.himalayas.app/yit8iemsuwwohvtfdqyy4o6arnik",
+   "employmentType": "Full Time",
+   "minSalary": null,
+   "maxSalary": null,
+   "salaryPeriod": "annual",
+   "seniority": [
+    "Senior"
+   ],
+   "currency": null,
+   "locationRestrictions": [
+    "India"
+   ],
+   "timezoneRestrictions": [
+    5.5
+   ],
+   "categories": [
+    "QA-Tester",
+    "Software-Quality-Assurance-Engineer",
+    "Test-Engineer",
+    "QA-Engineer",
+    "QA-Analyst"
+   ],
+   "parentCategories": [
+    "Developer"
+   ],
+   "description": "<p>About <a href=\"https://himalayas.app/companies/ascendion\">Ascendion</a></p><p><a href=\"https://himalayas.app/companies/ascendion\">Ascendion</a> is a leader in AI-Native platform driven software engineering company that underwrites outcomes, helping businesses innovate faster, smarter, and with gr",
+   "pubDate": 1798694291,
+   "expiryDate": 1803878290,
+   "applicationLink": "https://himalayas.app/companies/ascendion/jobs/senior-qa-tester-2?utm_source=api",
+   "guid": "https://himalayas.app/companies/ascendion/jobs/senior-qa-tester-2"
+  },
+  {
+   "title": "Senior Salesforce Administrator",
+   "excerpt": "About the Role A Salesforce generalist who owns daily platform administration, issue triage, structured QA and routine backup coverage, protecting senior engineering capacity while maintaining reliable SaaS commercial workflows.",
+   "companyName": "Fortive",
+   "companySlug": "fortive",
+   "companyLogo": "https://cdn-images.himalayas.app/9e77ghsp5ecnrwa4kyxgufjonj1m",
+   "employmentType": "Full Time",
+   "minSalary": null,
+   "maxSalary": null,
+   "salaryPeriod": "annual",
+   "seniority": [
+    "Senior"
+   ],
+   "currency": null,
+   "locationRestrictions": [
+    "India"
+   ],
+   "timezoneRestrictions": [
+    5.5
+   ],
+   "categories": [
+    "Salesforce-Administrator",
+    "Sales-Cloud-Administrator",
+    "Salesforce-Platform-Administrator",
+    "SaaS-Administrator"
+   ],
+   "parentCategories": [
+    "Developer"
+   ],
+   "description": "<h3>About the Role</h3><p>A Salesforce generalist who owns daily platform administration, issue triage, structured QA and routine backup coverage, protecting senior engineering capacity while maintaining reliable SaaS commercial workflows.</p><h3>How You'll Make a Difference</h3><h3>What You Will Ow",
+   "pubDate": 1798693912,
+   "expiryDate": 1803877912,
+   "applicationLink": "https://himalayas.app/companies/fortive/jobs/senior-salesforce-administrator?utm_source=api",
+   "guid": "https://himalayas.app/companies/fortive/jobs/senior-salesforce-administrator"
+  }
+ ]
+}
