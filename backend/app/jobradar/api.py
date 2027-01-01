@@ -91,8 +91,8 @@ def run_out(r: dict | None) -> dict | None:
 
 
 def _enrich_job(j: dict, filters: Filters, now) -> dict:
-    from .validator import validate_and_classify
-    return validate_and_classify(j, filters, now)
+    from .validator import validate_cached
+    return validate_cached(j, filters, now)
 
 
 def job_summary(j: dict, *, filters: Filters | None = None, now=None) -> dict:
@@ -205,6 +205,11 @@ async def run_now(st: JobRadarState = S):
 
 def _all_enriched(st: JobRadarState, filters: Filters, now) -> list[dict]:
     return [job_summary(j, filters=filters, now=now) for j in st.store.all_jobs()]
+
+
+def warm_job_checks(st: JobRadarState) -> None:
+    """Runs the job checks once after a start, so the first page load does not wait for them."""
+    _all_enriched(st, st.store.get_settings().filters, st.scheduler.now())
 
 
 def _compute_facets(st: JobRadarState, items: list[dict], now) -> dict:

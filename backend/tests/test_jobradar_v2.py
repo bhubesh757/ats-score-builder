@@ -330,3 +330,24 @@ def test_api_search_all_returns_platform_statuses_and_links():
     assert statuses["remotive"] == "ok"
     assert data["saved"] >= 1
     assert "strong" in data["buckets"]
+
+
+def test_job_checks_are_reused_until_the_job_filters_or_age_change(monkeypatch):
+    from app.jobradar import validator
+
+    calls = []
+    real = validator.validate_and_classify
+    monkeypatch.setattr(validator, "validate_and_classify", lambda *a: calls.append(1) or real(*a))
+    monkeypatch.setattr(validator, "_CACHE", {})
+    job = {"id": "c1", "title": "Backend Engineer", "jd_text": GOOD_JD, "score": 80,
+           "posted_at": NOW.isoformat(), "links": [], "missing": []}
+
+    first = validator.validate_cached(job, Filters(), NOW)
+    assert validator.validate_cached(dict(job), Filters(), NOW + timedelta(hours=2)) == first
+    assert len(calls) == 1
+
+    assert validator.validate_cached({**job, "score": 10}, Filters(), NOW)["bucket"] == "low"
+    validator.validate_cached(job, Filters(blockWords=["kubernetes"]), NOW)
+    assert validator.validate_cached(job, Filters(), NOW + timedelta(days=40))["ageDays"] == 40
+    assert len(calls) == 4
+

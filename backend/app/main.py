@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import re
 import time
@@ -41,6 +42,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         jr = getattr(app.state, "jobradar", None)
         if jr is not None:
             jr.store.recover_interrupted()
+            from .jobradar.api import warm_job_checks
+            warm = asyncio.create_task(asyncio.to_thread(warm_job_checks, jr))  # noqa: F841 - kept until shutdown
             if s.JOBRADAR_SCHEDULER:
                 jr.scheduler.start()
         yield

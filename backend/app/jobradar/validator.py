@@ -311,3 +311,27 @@ def validate_and_classify(
         "dateGroup": date_group,
         "ageDays": age_days,
     }
+
+
+# The text checks cost about 4 ms a job (9 s for 2,000 jobs on a small server), so each result is remembered until
+# something it was computed from changes. One entry per job.
+_CACHE: dict[str, tuple[tuple, dict[str, Any]]] = {}
+_INPUTS = ("title", "company", "location", "jd_text", "salary", "score", "decision", "reject_reason", "closed",
+           "min_experience", "posted_at", "first_seen_at")
+
+
+def validate_cached(job: dict[str, Any], filters: Filters, now: datetime) -> dict[str, Any]:
+    """validate_and_classify, computed again only when the job, the filters or the job's age in days changed."""
+    ref = parse_dt(job.get("posted_at")) or parse_dt(job.get("first_seen_at"))
+    key = (
+        hash(tuple(job.get(k) for k in _INPUTS)),
+        hash(tuple(job.get("missing") or ())),
+        hash(tuple(x.get("source") for x in job.get("links") or ())),
+        filters.model_dump_json(),
+        max(0, int((now - ref).total_seconds() // 86400)) if ref else None,
+    )
+    hit = _CACHE.get(job["id"])
+    if hit is None or hit[0] != key:
+        hit = _CACHE[job["id"]] = (key, validate_and_classify(job, filters, now))
+    return hit[1]
+
