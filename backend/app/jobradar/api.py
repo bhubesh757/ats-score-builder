@@ -200,12 +200,26 @@ async def list_jobs(
     status: JobStatus | None = None, decision: str | None = Query(None, pattern="^(match|review|rejected)$"),
     minScore: int | None = Query(None, ge=0, le=100), source: str | None = Query(None, max_length=50),
     q: str | None = Query(None, max_length=100), excludeSource: str | None = Query(None, max_length=50),
+    sort: str = Query("score", pattern="^(score|newest|seen|company)$"),
+    maxAgeDays: int | None = Query(None, ge=1, le=365),
+    remoteOnly: bool = False, hideClosed: bool = False, hideRejected: bool = False,
     page: int = Query(1, ge=1), pageSize: int = Query(50, ge=1, le=200),
     st: JobRadarState = S,
 ):
-    rows, total = st.store.list_jobs(status=status, decision=decision, min_score=minScore, source=source, q=q,
-                                     exclude_source=excludeSource, page=page, page_size=pageSize)
-    return {"items": [job_summary(j) for j in rows], "total": total, "page": page, "pageSize": pageSize}
+    now = st.scheduler.now()
+    rows, total = st.store.list_jobs(
+        status=status, decision=decision, min_score=minScore, source=source, q=q,
+        exclude_source=excludeSource, sort=sort, max_age_days=maxAgeDays,
+        remote_only=remoteOnly, hide_closed=hideClosed, hide_rejected=hideRejected,
+        page=page, page_size=pageSize, now=now,
+    )
+    return {
+        "items": [job_summary(j) for j in rows],
+        "total": total,
+        "page": page,
+        "pageSize": pageSize,
+        "facets": st.store.job_facets(now),
+    }
 
 
 def _job_or_404(store: Store, job_id: str) -> dict:
@@ -388,6 +402,157 @@ async def job_fit(job_id: str, body: FitCheckReq, request: Request, st: JobRadar
         request.state.llm_model = getattr(llm, "model", None)
     out = await service.analyze(llm, body.resumeText, job["jd_text"])
     return {"jobId": job_id, "jdText": job["jd_text"], **out.model_dump()}
+
+
+class BulkStatusReq(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=100)
+    status: JobStatus
+
+
+@router.post("/jobs/bulk-status")
+async def bulk_status(body: BulkStatusReq, st: JobRadarState = S):
+    updated = 0
+    skipped = 0
+    for jid in dict.fromkeys(body.ids):
+        j = st.store.get_job(jid)
+        if not j:
+            skipped += 1
+            continue
+        if body.status == j["status"]:
+            continue
+        if body.status not in TRANSITIONS.get(j["status"], set()):
+            skipped += 1
+            continue
+        st.store.set_status(jid, body.status, st.scheduler.now())
+        updated += 1
+    return {"updated": updated, "skipped": skipped}
+
+
+class ExpandRolesReq(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    skills: list[str] = Field(default_factory=list, max_length=50)
+    location: str = Field(default="", max_length=100)
+
+
+@router.post("/ai/expand-roles", dependencies=[Depends(rate_limit)])
+async def ai_expand_roles(body: ExpandRolesReq, st: JobRadarState = S):
+    """Expands one target job title into related titles, skills, and search queries (AI with synonym fallback)."""
+    from .expand import expand_roles
+
+    try:
+        llm, _ = await st.runner.llm()
+    except Exception:  # noqa: BLE001 - no usable key: deterministic fallback works
+        llm = None
+    return await expand_roles(llm, body.title, body.skills, body.location)
+
+
+FREE_PUBLIC_SOURCES: tuple[tuple[str, str, dict], ...] = (
+    ("d-remotive", "remotive", {"limit": 100}),
+    ("d-arbeitnow", "arbeitnow", {"maxPages": 2, "remoteOnly": False}),
+    ("d-remoteok", "remoteok", {"limit": 100}),
+    ("d-himalayas", "himalayas", {"country": "IN", "maxPages": 3}),
+)
+
+
+@router.get("/sources/coverage")
+async def sources_coverage(st: JobRadarState = S):
+    """Shows which major job platforms are enabled, keyed, and returning jobs right now."""
+    from .plugins.builtin.sources import EmailAlerts
+    from .plugins.builtin.more_sources import JSearch
+
+    flow = st.store.get_flow("default")
+    instances = {i.pluginId: i for i in (flow.instances if flow else [])}
+    facets = st.store.job_facets(st.scheduler.now())
+    counts: dict[str, int] = facets["sources"]
+    has_jsearch_key = bool(st.runner.plugin_secrets(JSearch()).get("apiKey"))
+    email_secrets = st.runner.plugin_secrets(EmailAlerts())
+    has_gmail_key = bool(
+        email_secrets.get("accessToken")
+        or all(email_secrets.get(k) for k in ("clientId", "clientSecret", "refreshToken"))
+    )
+    has_jooble_key = bool(st.runner.app.JOOBLE_API_KEY or st.runner.secrets.names("jooble"))
+    has_adzuna_key = bool(
+        (st.runner.app.ADZUNA_APP_ID and st.runner.app.ADZUNA_APP_KEY)
+        or {"appId", "appKey"} <= set(st.runner.secrets.names("adzuna"))
+    )
+
+    def _on(pid: str) -> bool:
+        return bool(instances.get(pid) and instances[pid].enabled)
+
+    def _entry(id_: str, label: str, kind: str, enabled: bool, needs_key: bool, has_key: bool,
+               count_keys: list[str], note: str = "") -> dict:
+        return {
+            "id": id_, "label": label, "kind": kind, "enabled": enabled, "needsKey": needs_key,
+            "configured": (has_key if needs_key else True) and enabled, "hasKey": has_key,
+            "jobs": sum(counts.get(k, 0) for k in count_keys), "note": note,
+        }
+
+    items = [
+        _entry("linkedin", "LinkedIn", "portal", _on("jsearch") or _on("email_alerts"), True,
+               has_jsearch_key or has_gmail_key, ["linkedin", "linkedin_alert"],
+               "Via JSearch (Google Jobs) or Gmail alerts"),
+        _entry("naukri", "Naukri", "portal", _on("jsearch") or _on("email_alerts"), True,
+               has_jsearch_key or has_gmail_key, ["naukri", "naukri_alert"],
+               "Via JSearch (Google Jobs) or Gmail alerts"),
+        _entry("indeed", "Indeed", "portal", _on("jsearch") or _on("email_alerts"), True,
+               has_jsearch_key or has_gmail_key, ["indeed", "indeed_alert"],
+               "Via JSearch (Google Jobs) or Gmail alerts"),
+        _entry("foundit", "Foundit", "portal", _on("jsearch") or _on("email_alerts"), True,
+               has_jsearch_key or has_gmail_key, ["foundit", "foundit_alert"],
+               "Via JSearch (Google Jobs) or Gmail alerts"),
+        _entry("remotive", "Remotive", "free", _on("remotive"), False, True, ["remotive"], "Free public API"),
+        _entry("arbeitnow", "Arbeitnow", "free", _on("arbeitnow"), False, True, ["arbeitnow"], "Free public API"),
+        _entry("remoteok", "Remote OK", "free", _on("remoteok"), False, True, ["remoteok"], "Free public API"),
+        _entry("himalayas", "Himalayas", "free", _on("himalayas"), False, True, ["himalayas"], "Free public API"),
+        _entry("greenhouse", "Greenhouse", "ats", _on("greenhouse"), False, True, ["greenhouse"], "Company boards"),
+        _entry("lever", "Lever", "ats", _on("lever"), False, True, ["lever"], "Company boards"),
+        _entry("ashby", "Ashby", "ats", _on("ashby"), False, True, ["ashby"], "Company boards"),
+        _entry("adzuna", "Adzuna", "key", _on("adzuna"), True, has_adzuna_key, ["adzuna"], "API key required"),
+        _entry("jooble", "Jooble", "key", _on("jooble"), True, has_jooble_key, ["jooble"], "Free API key required"),
+    ]
+    missing_free = [pid for _iid, pid, _cfg in FREE_PUBLIC_SOURCES if not _on(pid)]
+    return {"items": items, "hasJsearchKey": has_jsearch_key, "hasGmailKey": has_gmail_key,
+            "missingFree": missing_free, "totalJobs": facets["totalAll"]}
+
+
+@router.post("/sources/enable-free")
+async def enable_free_sources(st: JobRadarState = S):
+    """One-click adds/enables the 4 free public job feeds (Remotive, Arbeitnow, Remote OK, Himalayas) in Default flow."""
+    from .flows import KINDS, PluginInstance, validate_instances
+
+    flow = st.store.get_flow("default")
+    if flow is None:
+        raise ApiError("not_found", "Default flow not found.", 404)
+    plugins = registry(st.store)
+    instances = list(flow.instances)
+    added: list[str] = []
+    enabled: list[str] = []
+    for iid, pid, default_cfg in FREE_PUBLIC_SOURCES:
+        existing = next((n for n, i in enumerate(instances) if i.pluginId == pid), None)
+        if existing is not None:
+            if not instances[existing].enabled:
+                instances[existing] = instances[existing].model_copy(update={"enabled": True})
+                enabled.append(pid)
+            continue
+        # Insert right after the last source so ordering invariant (sources -> steps -> outputs) holds.
+        insert_at = 0
+        for n, i in enumerate(instances):
+            p = plugins.get(i.pluginId)
+            if p and KINDS.index(p.manifest.kind) == 0:
+                insert_at = n + 1
+        instances.insert(insert_at, PluginInstance(instanceId=iid, pluginId=pid, enabled=True, config=default_cfg))
+        added.append(pid)
+    # Also ensure Gmail alert instance covers all 4 portals when present.
+    for n, i in enumerate(instances):
+        if i.pluginId == "email_alerts":
+            cur = list(i.config.get("providers") or [])
+            merged = list(dict.fromkeys([*cur, "linkedin", "naukri", "indeed", "foundit"]))
+            if merged != cur:
+                instances[n] = i.model_copy(update={"config": {**i.config, "providers": merged}})
+    validated = validate_instances(instances, plugins)
+    st.store.save_flow(flow.model_copy(update={"instances": validated}))
+    st.scheduler.wake.set()
+    return {"ok": True, "added": added, "enabled": enabled}
 
 
 def error_json(kind: str, message: str, status: int) -> JSONResponse:  # pragma: no cover - helper for Kindred

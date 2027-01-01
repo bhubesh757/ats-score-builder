@@ -2,13 +2,14 @@ import type { z } from 'zod'
 import { workspaceSecret } from '../lib/workspace'
 import { getApiBase } from '../api/client'
 import {
-  ApplyForgeResultSchema, CheckLinksResultSchema, DigestSchema, FitCheckSchema, JobDetailSchema, JobListSchema,
-  MarkSentResultSchema, PeopleSchema, PreviewResultSchema, ProfileSuggestionSchema, RunDetailSchema, RunListSchema,
-  SettingsSchema, SkillGapsSchema, SourceHealthSchema, StartRunResultSchema, StatusSchema,
-  type ApplyForgeResult, type CheckLinksResult, type Digest, type Filters, type FitCheck, type JobDetail, type JobList,
-  type JobStatus, type JobsQuery, type MarkSentResult, type People, type PreviewResult, type ProfileSuggestion,
-  type RunDetail, type RunList, type Settings, type SkillGaps, type SourceHealth, type StartRunResult,
-  type Status,
+  ApplyForgeResultSchema, BulkStatusResultSchema, CheckLinksResultSchema, DigestSchema, EnableFreeResultSchema,
+  ExpandedRolesSchema, FitCheckSchema, JobDetailSchema, JobListSchema, MarkSentResultSchema, PeopleSchema,
+  PreviewResultSchema, ProfileSuggestionSchema, RunDetailSchema, RunListSchema, SettingsSchema, SkillGapsSchema,
+  SourceCoverageSchema, SourceHealthSchema, StartRunResultSchema, StatusSchema,
+  type ApplyForgeResult, type BulkStatusResult, type CheckLinksResult, type Digest, type EnableFreeResult,
+  type ExpandedRoles, type Filters, type FitCheck, type JobDetail, type JobList, type JobStatus, type JobsQuery,
+  type MarkSentResult, type People, type PreviewResult, type ProfileSuggestion, type RunDetail, type RunList,
+  type Settings, type SkillGaps, type SourceCoverage, type SourceHealth, type StartRunResult, type Status,
 } from './types'
 
 export const JOBRADAR_PATH = '/api/jobradar'
@@ -96,10 +97,10 @@ export async function request<T>(
 }
 
 /** Builds `?a=1&b=x`, leaving out undefined, null and empty values. */
-export function buildQuery(params: Record<string, string | number | null | undefined>): string {
+export function buildQuery(params: Record<string, string | number | boolean | null | undefined>): string {
   const q = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) {
-    if (v === undefined || v === null || v === '') continue
+    if (v === undefined || v === null || v === '' || v === false) continue
     if (typeof v === 'number' && !Number.isFinite(v)) continue
     q.set(k, String(v))
   }
@@ -117,11 +118,15 @@ export function createJobRadarClient(opts: JobRadarOptions = {}) {
 
     listJobs: (query: JobsQuery = {}): Promise<JobList> => request('GET', `/jobs${buildQuery({
       status: query.status, decision: query.decision, minScore: query.minScore, source: query.source?.trim(),
-      excludeSource: query.excludeSource, q: query.q?.trim(), page: query.page, pageSize: query.pageSize,
+      excludeSource: query.excludeSource, q: query.q?.trim(), sort: query.sort, maxAgeDays: query.maxAgeDays,
+      remoteOnly: query.remoteOnly, hideClosed: query.hideClosed, hideRejected: query.hideRejected,
+      page: query.page, pageSize: query.pageSize,
     })}`, JobListSchema, opts),
     getJob: (id: string): Promise<JobDetail> => request('GET', `/jobs/${enc(id)}`, JobDetailSchema, opts),
     setJobStatus: (id: string, status: JobStatus): Promise<JobDetail> =>
       request('PATCH', `/jobs/${enc(id)}`, JobDetailSchema, opts, { status }),
+    bulkSetStatus: (ids: string[], status: JobStatus): Promise<BulkStatusResult> =>
+      request('POST', '/jobs/bulk-status', BulkStatusResultSchema, opts, { ids, status }),
     sendToApplyForge: (id: string): Promise<ApplyForgeResult> =>
       request('POST', `/jobs/${enc(id)}/applyforge`, ApplyForgeResultSchema, opts),
     suggestPeople: (id: string): Promise<People> => request('POST', `/jobs/${enc(id)}/people`, PeopleSchema, opts),
@@ -145,6 +150,11 @@ export function createJobRadarClient(opts: JobRadarOptions = {}) {
     skillGaps: (limit = 10): Promise<SkillGaps> =>
       request('GET', `/insights/skill-gaps${buildQuery({ limit })}`, SkillGapsSchema, opts),
     sourceHealth: (): Promise<SourceHealth> => request('GET', '/insights/sources', SourceHealthSchema, opts),
+    sourceCoverage: (): Promise<SourceCoverage> => request('GET', '/sources/coverage', SourceCoverageSchema, opts),
+    enableFreeSources: (): Promise<EnableFreeResult> =>
+      request('POST', '/sources/enable-free', EnableFreeResultSchema, opts),
+    expandRoles: (title: string, skills: string[] = [], location = ''): Promise<ExpandedRoles> =>
+      request('POST', '/ai/expand-roles', ExpandedRolesSchema, opts, { title, skills, location }),
 
     getDigest: (): Promise<Digest> => request('GET', '/digest', DigestSchema, opts),
     markDigestSent: (): Promise<MarkSentResult> => request('POST', '/digest/mark-sent', MarkSentResultSchema, opts),

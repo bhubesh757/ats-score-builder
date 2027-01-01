@@ -372,8 +372,13 @@ PORTAL_ORDER = {p: i for i, p in enumerate(["linkedin", "naukri", "indeed", "fou
 
 
 def publisher_source(name: Any) -> str:
-    """'LinkedIn' -> 'linkedin', 'Naukri.com' -> 'naukri', 'Indeed' -> 'indeed'. Unknown -> 'jsearch'."""
-    slug = PUBLISHER_SLUG.sub("", str(name or "").lower().removesuffix(".com").removesuffix(".in"))
+    """'LinkedIn' / 'LinkedIn Jobs' -> 'linkedin', 'Naukri.com' -> 'naukri', 'Indeed India' -> 'indeed'."""
+    raw = str(name or "").lower().strip()
+    for known in ("linkedin", "naukri", "indeed", "foundit", "glassdoor", "instahyre", "wellfound", "cutshort",
+                  "ziprecruiter", "monster", "greenhouse", "lever", "ashby", "workday", "smartrecruiters"):
+        if known in raw:
+            return known
+    slug = PUBLISHER_SLUG.sub("", raw.removesuffix(".com").removesuffix(".in").removesuffix("jobs").strip())
     return slug[:30] or "jsearch"
 
 
@@ -401,9 +406,10 @@ def parse_jsearch(data: Any, publishers: list[str] | None = None, max_links: int
             options = [{"publisher": j.get("job_publisher"), "apply_link": j.get("job_apply_link")}]
         if allow:
             options = [o for o in options if publisher_source(o.get("publisher")) in allow]
+        posted = parse_time(j.get("job_posted_at_datetime_utc")) or parse_time(j.get("job_posted_at_timestamp"))
         common = dict(title=j.get("job_title") or "", company=j.get("employer_name") or "",
                       location=jsearch_location(j), description=jsearch_description(j),
-                      posted_at=parse_time(j.get("job_posted_at_datetime_utc")),
+                      posted_at=posted,
                       salary=salary_text(j.get("job_min_salary"), j.get("job_max_salary"),
                                          j.get("job_salary_currency") or "", j.get("job_salary_period") or ""))
         # The portals people ask for first, so a long list of small boards cannot push them out.
@@ -443,8 +449,10 @@ class JSearch(Source):
         key = ctx.secrets.get("apiKey")
         if not key:
             raise PluginError("auth", "JSearch needs a RapidAPI key")
-        out = []
-        for role in [r.strip() for r in config["roles"] if r.strip()]:
+        roles = [r.strip() for r in config["roles"] if r.strip()]
+        out: list[RawJob] = []
+        errors: list[SourceError] = []
+        for role in roles:
             query = f"{role} in {config['location']}" if config["location"].strip() else role
             params = {"query": query, "page": 1, "num_pages": config["pages"], "date_posted": config["datePosted"]}
             if config["country"].strip():
@@ -453,12 +461,20 @@ class JSearch(Source):
                 params["job_requirements"] = config["experience"]
             if config["remoteOnly"]:
                 params["work_from_home"] = "true"
-            # 12 hours of reuse keeps a 4-runs-a-day schedule inside the free tier.
-            data = await ctx.source.get_json(
-                f"https://{JSEARCH_HOST}/search", params=params, ttl=12 * HOUR,
-                headers={"X-RapidAPI-Key": key, "X-RapidAPI-Host": JSEARCH_HOST},
-                secret_headers=["X-RapidAPI-Key"])
-            out += parse_jsearch(data, config["publishers"])
+            try:
+                # 2 hours keeps scheduled runs gentle on the free tier while manual refreshes catch new posts.
+                data = await ctx.source.get_json(
+                    f"https://{JSEARCH_HOST}/search", params=params, ttl=2 * HOUR,
+                    headers={"X-RapidAPI-Key": key, "X-RapidAPI-Host": JSEARCH_HOST},
+                    secret_headers=["X-RapidAPI-Key"])
+                out += parse_jsearch(data, config["publishers"])
+            except SourceError as e:
+                if e.code in ("auth", "rate_limited"):
+                    raise
+                errors.append(e)
+                ctx.warn(f"jsearch role '{role}': {e.text}")
+        if errors and len(errors) == len(roles):
+            raise errors[0]
         return tidy(out)
 
 

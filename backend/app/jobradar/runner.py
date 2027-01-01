@@ -35,6 +35,7 @@ def secrets_from(app: Settings) -> dict[str, str]:
     return {k: v for k, v in {
         "ADZUNA_APP_ID": app.ADZUNA_APP_ID, "ADZUNA_APP_KEY": app.ADZUNA_APP_KEY,
         "GMAIL_ACCESS_TOKEN": app.GMAIL_ACCESS_TOKEN,
+        "JOOBLE_API_KEY": app.JOOBLE_API_KEY, "JSEARCH_API_KEY": app.JSEARCH_API_KEY,
     }.items() if v}
 
 

@@ -112,7 +112,7 @@ def default_flow(s: JobRadarSettings) -> Flow:
         "d-samples": (src.samples.enabled, {}),
         **{f"d-{b}": (bool(getattr(src, b)), {"companies": getattr(src, b)}) for b in BOARDS},
         "d-adzuna": (src.adzuna.enabled, src.adzuna.model_dump(exclude={"enabled"})),
-        "d-gmail": (src.gmail.enabled, {"providers": ["linkedin", "naukri"], "query": src.gmail.query}),
+        "d-gmail": (src.gmail.enabled, {"providers": ["linkedin", "naukri", "indeed", "foundit"], "query": src.gmail.query}),
         "d-dedupe": (True, {}),
         "d-keyword": (True, steps["d-keyword"]),
         "d-location": (True, {**steps["d-location"], "remoteOnly": False}),

@@ -23,11 +23,15 @@ from .util import parse_time
 
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
 
-LI_LINK = re.compile(r"https?://(?:[a-z]+\.)?linkedin\.com/(?:comm/)?jobs/view/(\d+)", re.I)
+LI_LINK = re.compile(
+    r"https?://(?:[a-z]+\.)?linkedin\.com/(?:comm/)?jobs/(?:view/|collections/[^\"']*\bcurrentJobId=)(\d+)"
+    r"|jobs%2Fview%2F(\d+)", re.I)
 NK_LINK = re.compile(r"https?://(?:www\.)?naukri\.com/job-listings-([a-z0-9-]+?)-(\d{6,})", re.I)
-# No real Indeed or Foundit alert has been seen yet: these two patterns are assumptions.
-IN_LINK = re.compile(r"https?://(?:[a-z]{2}\.)?indeed\.com/(?:rc/clk|viewjob|pagead/clk)\?[^\"']*\bjk=([0-9a-f]+)", re.I)
-FI_LINK = re.compile(r"https?://(?:www\.)?foundit\.in/job/[a-z0-9-]+-(\d{6,})", re.I)
+# Support both indeed.com and indeed.co.in, plus vjk= and URL-encoded jk%3D tracking links.
+IN_LINK = re.compile(
+    r"https?://(?:[a-z]{2}\.)?indeed\.co(?:m|\.in)/(?:rc/clk|viewjob|pagead/clk|jobs)\?[^\"']*\b(?:v?jk)=([0-9a-f]+)"
+    r"|(?:v?jk)%3D([0-9a-f]+)", re.I)
+FI_LINK = re.compile(r"https?://(?:www\.)?(?:foundit|monsterindia)\.(?:in|com)/job/[a-z0-9-]+-(\d{6,})", re.I)
 LINE_TAGS = {"p", "div", "tr", "td", "li", "span", "h0", "h1", "h2", "h3", "h4", "h5", "h6", "h7", "h8", "h9"}
 EXP = re.compile(r"(\d{1,2})\s*(?:-|to)\s*(\d{1,2})\s*Yrs?|(\d{1,2})\+?\s*Yrs?", re.I)
 
@@ -93,8 +97,8 @@ def parse_linkedin_alert(body_html: str, received: datetime | None = None) -> li
         lm = LI_LINK.search(href)
         if not lm:
             continue
-        job_id = lm.group(1)
-        if not title or title.lower() in ("view job", "apply", "see all jobs") or job_id in seen:
+        job_id = lm.group(1) or lm.group(2)
+        if not job_id or not title or title.lower() in ("view job", "apply", "see all jobs") or job_id in seen:
             continue
         after = [ln for ln in following if ln.lower() not in ("easy apply", "actively recruiting")]
         company, location = _split_company_location(after)
@@ -134,31 +138,31 @@ def _parse_simple_alert(body_html: str, pattern: re.Pattern, source: str, url_of
         found = pattern.search(href)
         if not found:
             continue
-        job_id = found.group(1)
-        if not title or title.lower() in ("apply", "apply now", "view job", "view all jobs", "see all jobs") \
+        job_id = next((g for g in found.groups() if g), "")
+        if not job_id or not title or title.lower() in ("apply", "apply now", "view job", "view all jobs", "see all jobs") \
                 or job_id in seen:
             continue
         company, location = _split_company_location(following)
-        seen[job_id] = RawJob(source=source, url=url_of(found), title=title, company=company, location=location,
+        seen[job_id] = RawJob(source=source, url=url_of(found, job_id), title=title, company=company, location=location,
                               posted_at=received, external_id=job_id)
     return list(seen.values())
 
 
 def parse_indeed_alert(body_html: str, received: datetime | None = None) -> list[RawJob]:
     return _parse_simple_alert(body_html, IN_LINK, "indeed_alert",
-                               lambda m: f"https://in.indeed.com/viewjob?jk={m.group(1)}", received)
+                               lambda _m, jid: f"https://in.indeed.com/viewjob?jk={jid}", received)
 
 
 def parse_foundit_alert(body_html: str, received: datetime | None = None) -> list[RawJob]:
-    return _parse_simple_alert(body_html, FI_LINK, "foundit_alert", lambda m: m.group(0), received)
+    return _parse_simple_alert(body_html, FI_LINK, "foundit_alert", lambda m, _jid: m.group(0), received)
 
 
 PROVIDERS = {
     "linkedin": ("linkedin.com", parse_linkedin_alert,
-                 "jobalerts-noreply@linkedin.com OR jobs-noreply@linkedin.com"),
+                 "jobalerts-noreply@linkedin.com OR jobs-noreply@linkedin.com OR job-alerts@linkedin.com"),
     "naukri": ("naukri.com", parse_naukri_alert, "naukrialerts@naukri.com OR info@naukri.com"),
-    "indeed": ("indeed.com", parse_indeed_alert, "indeed.com"),
-    "foundit": ("foundit.in", parse_foundit_alert, "foundit.in"),
+    "indeed": ("indeed.com", parse_indeed_alert, "indeed.com OR indeed.co.in"),
+    "foundit": ("foundit.in", parse_foundit_alert, "foundit.in OR monsterindia.com"),
 }
 
 

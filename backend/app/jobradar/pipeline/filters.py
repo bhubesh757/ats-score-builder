@@ -22,14 +22,26 @@ INDIAN_CITIES = {
 }
 
 ROLE_SYNONYMS: dict[str, list[str]] = {
-    "sre": ["site reliability", "reliability engineer", "sre"],
+    "sre": ["site reliability", "reliability engineer", "sre", "production engineer"],
     "sde": ["software development engineer", "software engineer", "sde", "software developer", "backend engineer",
-            "backend developer"],
+            "backend developer", "full stack", "fullstack"],
+    "software engineer": ["software engineer", "software developer", "sde", "software development engineer",
+                          "backend engineer", "full stack", "fullstack", "application engineer"],
+    "backend engineer": ["backend engineer", "backend developer", "back-end engineer", "back end engineer",
+                         "api engineer", "server engineer", "software engineer"],
+    "frontend engineer": ["frontend engineer", "frontend developer", "front-end engineer", "front end engineer",
+                          "ui engineer", "react developer"],
+    "full stack engineer": ["full stack", "fullstack", "full-stack", "software engineer"],
     "ai engineer": ["ai engineer", "ai/ml engineer", "ml engineer", "machine learning engineer", "llm engineer",
-                    "applied ai", "ai developer"],
-    "genai engineer": ["genai", "gen ai", "generative ai", "llm engineer"],
+                    "applied ai", "ai developer", "generative ai", "genai"],
+    "genai engineer": ["genai", "gen ai", "generative ai", "llm engineer", "ai engineer", "applied ai"],
+    "ml engineer": ["ml engineer", "machine learning engineer", "ai/ml engineer", "applied scientist", "ai engineer"],
+    "data engineer": ["data engineer", "analytics engineer", "etl developer", "data platform"],
     "python developer": ["python developer", "python engineer", "python"],
-    "devops engineer": ["devops", "platform engineer"],
+    "devops engineer": ["devops", "platform engineer", "cloud engineer", "infrastructure engineer", "sre"],
+    "cloud engineer": ["cloud engineer", "aws engineer", "azure engineer", "gcp engineer", "devops", "platform engineer"],
+    "platform engineer": ["platform engineer", "devops", "infrastructure engineer", "sre"],
+    "qa engineer": ["qa engineer", "quality assurance", "sdet", "test engineer", "automation engineer"],
 }
 
 
@@ -54,6 +66,9 @@ def _has_word(text: str, phrase: str) -> bool:
     return phrase in text and re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", text) is not None
 
 
+GLOBAL_REMOTE = re.compile(r"\b(?:worldwide|anywhere|global|international|apac|wfh|work from home)\b")
+
+
 def location_ok(location: str, allowed: list[str]) -> bool | None:
     """True / False, or None when the job has no location to check."""
     if not allowed:
@@ -66,7 +81,14 @@ def location_ok(location: str, allowed: list[str]) -> bool | None:
         if not al:
             continue
         if "remote" in al:
-            if "remote" in loc and (_has_word(loc, "india") or re.fullmatch(r"\W*(?:fully\s+)?remote\W*", loc)):
+            if "remote" in loc and (
+                _has_word(loc, "india")
+                or re.fullmatch(r"\W*(?:fully\s+)?remote\W*", loc)
+                or GLOBAL_REMOTE.search(loc)
+                or any(_has_word(loc, c) for c in INDIAN_CITIES)
+            ):
+                return True
+            if "work from home" in loc or "wfh" in loc:
                 return True
             continue
         if _has_word(loc, al):

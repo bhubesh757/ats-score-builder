@@ -272,3 +272,87 @@
 .jr-reqs{margin:0;padding-left:16px}
 
 .jr-people-all { margin: 4px 0 20px; }
+.jr-mt-8 { margin-top: 8px; }
+
+/* AI title discovery hero */
+.jr-hero{background:linear-gradient(135deg,var(--jr-mint),var(--jr-panel) 72%);border:1px solid var(--jr-line-strong);border-radius:14px;padding:14px 16px;display:grid;gap:12px}
+.jr-hero-main{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px}
+.jr-hero-title{display:inline-flex;align-items:center;gap:8px;color:var(--jr-ink);font:700 var(--fs-md)/1.3 'Plus Jakarta Sans','Manrope',sans-serif}
+.jr-hero-title svg{color:var(--jr-accent)}
+.jr-hero-form{display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex:1 1 360px;justify-content:flex-end}
+.jr-hero-form input{flex:1 1 240px;min-height:34px;background:var(--jr-panel)}
+.jr-expanded{border-top:1px solid var(--jr-line);padding-top:10px;display:grid;gap:8px}
+.jr-expanded-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.jr-expanded .jr-form-actions{margin-top:4px}
+
+/* platform coverage strip */
+.jr-coverage{padding:12px 14px;display:grid;gap:10px}
+.jr-coverage-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.jr-coverage-actions{display:flex;flex-wrap:wrap;gap:6px}
+.jr-source-strip{display:flex;flex-wrap:wrap;gap:6px}
+.jr-source-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--jr-line-strong);border-radius:999px;background:var(--jr-panel);color:var(--jr-text);font-size:var(--fs-xs);font-weight:600;cursor:pointer;transition:border-color .15s,background .15s,transform .1s}
+.jr-source-pill:hover{border-color:var(--jr-accent);background:var(--jr-soft);transform:translateY(-1px)}
+.jr-source-pill.selected{border-color:var(--jr-accent);background:var(--jr-mint);color:var(--jr-accent);box-shadow:0 0 0 1px var(--jr-accent)}
+.jr-source-pill b{background:var(--jr-off-bg);color:var(--jr-ink);padding:0 6px;border-radius:999px;font-size:10px;line-height:1.6}
+.jr-source-pill.good b{background:var(--jr-good-bg);color:var(--jr-good)}
+.jr-source-pill.info b{background:var(--jr-info-bg);color:var(--jr-info)}
+.jr-health-dot.info{background:#5287ab}
+.jr-health-dot.off{background:#b4bbb2}
+.jr-coverage-note{display:flex;align-items:flex-start;gap:6px;font-size:var(--fs-xs);color:var(--jr-warn);background:var(--jr-warn-bg);padding:6px 10px;border-radius:8px;margin:0}
+.jr-coverage-note svg{flex:0 0 auto;margin-top:2px}
+.jr-coverage-note .jr-link{font-size:var(--fs-xs);vertical-align:baseline}
+
+/* clickable KPI cards */
+.jr-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.jr-kpi{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:10px 12px;border:1px solid var(--jr-line);border-radius:10px;background:var(--jr-panel);color:var(--jr-muted);font-size:var(--fs-xs);cursor:pointer;transition:border-color .15s,background .15s,transform .1s}
+.jr-kpi:hover{border-color:var(--jr-accent);background:var(--jr-soft);transform:translateY(-1px)}
+.jr-kpi b{font:700 18px/1.2 'Plus Jakarta Sans','Manrope',sans-serif;color:var(--jr-ink)}
+.jr-kpi.good b{color:var(--jr-good)}
+.jr-kpi.warn b{color:var(--jr-warn)}
+.jr-kpi.info b{color:var(--jr-info)}
+.jr-kpi.selected{border-color:var(--jr-accent);background:var(--jr-mint);box-shadow:0 0 0 1px var(--jr-accent)}
+
+/* quick-view tabs */
+.jr-quicktabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--jr-line)}
+.jr-qtab{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--jr-line);background:var(--jr-soft);color:var(--jr-text);border-radius:999px;padding:4px 12px;font-size:var(--fs-xs);font-weight:600;cursor:pointer;transition:background .15s,border-color .15s}
+.jr-qtab:hover{border-color:var(--jr-accent)}
+.jr-qtab.selected{background:var(--jr-accent);border-color:var(--jr-accent);color:var(--jr-on-accent)}
+.jr-qcount{font-size:10px;padding:0 5px;border-radius:999px;background:rgba(0,0,0,.08)}
+.jr-qtab.selected .jr-qcount{background:rgba(255,255,255,.22)}
+
+/* upgraded filterbar & bulk bar */
+.jr-filterbar-row2{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+.jr-toggles{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
+.jr-toggles .jr-check{margin-top:0}
+.jr-bulkbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;margin-bottom:10px;border-radius:8px;background:var(--jr-mint);border:1px solid var(--jr-accent);font-size:var(--fs-xs);color:var(--jr-ink)}
+
+/* richer job rows */
+.jr-table.jobs .jr-col-check{width:32px}
+.jr-cell-check{width:32px}
+.jr-title-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
+.jr-inline-ico{display:inline;vertical-align:-1px;margin-right:2px}
+.jr-row-skills{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.jr-mini-tag{padding:1px 6px;border-radius:5px;font-size:10px;font-weight:600;line-height:1.5}
+.jr-mini-tag.good{background:var(--jr-good-bg);color:var(--jr-good)}
+.jr-mini-tag.warn{background:var(--jr-warn-bg);color:var(--jr-warn)}
+.jr-portal-card{transition:border-color .15s,box-shadow .15s}
+.jr-portal-card:hover{border-color:var(--jr-accent);box-shadow:0 4px 16px rgba(45,61,42,.06)}
+.jr-portal-btn{justify-content:space-between}
+
+@media(max-width:1000px){
+  .jr-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:900px){
+  .jr-table.jobs td.jr-cell-check{grid-column:1;grid-row:1}
+  .jr-table.jobs tr{grid-template-columns:28px 42px minmax(0,1fr) auto}
+  .jr-table.jobs td.jr-cell-main{grid-column:3/-1}
+  .jr-table.jobs td.jr-cell-apply{grid-column:3/-1}
+  .jr-table.jobs td.jr-cell-status{grid-column:3}
+  .jr-table.jobs td.jr-row-actions{grid-column:4}
+}
+@media(max-width:720px){
+  .jr-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .jr-hero-form{justify-content:stretch}
+  .jr-hero-form input{flex-basis:100%}
+}
+

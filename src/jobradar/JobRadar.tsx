@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from 'react'
 import {
-  Bot, ChevronLeft, ChevronRight, Eye, FileSearch, KeyRound, Link2, Mail, Pause, Play, RefreshCw,
-  Plus, Save, Send, TriangleAlert, WandSparkles, X,
+  Bot, ChevronLeft, ChevronRight, Clock, Download, Eye, FileSearch, Globe, KeyRound, Link2, Mail, Pause, Play,
+  RefreshCw, Plus, Save, Send, Sparkles, TriangleAlert, WandSparkles, X, XCircle,
 } from 'lucide-react'
 import { createJobRadarClient, JobRadarError, loadToken, saveToken, type JobRadarClient } from './api'
 import {
@@ -13,8 +13,9 @@ import {
 } from './format'
 import {
   DECISIONS, JOB_STATUSES, LOG_LEVELS,
-  type ApplyForgeResult, type Decision, type Digest, type JobDetail, type JobStatus, type JobSummary, type LogLevel,
-  type PreviewResult, type Run, type RunDetail, type Settings, type SkillGaps, type SourceHealth, type Status,
+  type ApplyForgeResult, type Decision, type Digest, type ExpandedRoles, type JobDetail, type JobFacets,
+  type JobSort, type JobStatus, type JobSummary, type LogLevel, type PreviewResult, type Run, type RunDetail,
+  type Settings, type SkillGaps, type SourceCoverage, type SourceHealth, type Status,
 } from './types'
 import { FlowTab } from './flow/FlowTab'
 import { ApplyBlock, ApplyChips } from './ApplyLinks'
@@ -293,8 +294,10 @@ export function JobRadar({ onTailor, notify: notifyProp, resume, onOpenAnalysis,
       </nav>
 
       {tab === 'jobs' && <JobsTab client={client} notify={notify} onTailor={onTailor} version={jobsVersion} onChanged={() => setJobsVersion((v) => v + 1)} thresholds={saved?.filters.thresholds} onOpenPortals={() => openTab('portals')}
+        onOpenPortalsWithRoles={(roles) => { setPortals((p) => ({ ...(p ?? portalDefaults(saved?.filters ?? null)), roles: roles.join(', ') })); openTab('portals') }}
+        onOpenFlow={() => openTab('flow')}
         fit={{ resume, onOpenAnalysis, onUpload, onOpenPreferences }} />}
-      {tab === 'portals' && (portals ? <PortalsTab value={portals} onChange={setPortals} onOpenFlow={() => openTab('flow')} /> : settingsPending)}
+      {tab === 'portals' && (portals ? <PortalsTab value={portals} onChange={setPortals} onOpenFlow={() => openTab('flow')} client={client} /> : settingsPending)}
       {flowOpened && <div hidden={tab !== 'flow'}>
         <FlowTab token={token} notify={notify} active={tab === 'flow'} activeRunId={status?.activeRunId ?? null}
           onDirtyChange={setFlowDirty} onRunStarted={flowRunStarted} onDefaultSaved={defaultFlowSaved} />
@@ -327,20 +330,68 @@ function TokenField({ token, onSave }: { token: string; onSave: (t: string) => v
 
 /* ---------- Jobs ---------- */
 
-interface JobFilters { decision: Decision | ''; status: JobStatus | ''; minScore: string; source: string; q: string }
+interface JobFilters {
+  decision: Decision | ''
+  status: JobStatus | ''
+  minScore: string
+  source: string
+  q: string
+  sort: JobSort
+  maxAgeDays: string
+  remoteOnly: boolean
+  hideClosed: boolean
+  hideRejected: boolean
+}
 
 type FitProps = Pick<JobRadarProps, 'resume' | 'onOpenAnalysis' | 'onUpload' | 'onOpenPreferences'>
+type QuickView = 'all' | 'match' | 'review' | 'shortlisted' | 'applied' | 'rejected'
 
-const NO_FILTERS: JobFilters = { decision: '', status: '', minScore: '', source: '', q: '' }
+const NO_FILTERS: JobFilters = {
+  decision: '', status: '', minScore: '', source: '', q: '',
+  sort: 'newest', maxAgeDays: '', remoteOnly: false, hideClosed: false, hideRejected: false,
+}
 
-function JobsTab({ client, notify, onTailor, version, onChanged, thresholds, onOpenPortals, fit }: {
+function isFresh24h(iso?: string | null): boolean {
+  if (!iso) return false
+  const t = Date.parse(iso)
+  return !Number.isNaN(t) && Date.now() - t <= 86_400_000
+}
+
+function csvCell(v: unknown): string {
+  const s = String(v ?? '')
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+
+function exportJobsCsv(jobs: readonly JobSummary[]) {
+  const header = ['Score', 'Title', 'Company', 'Location', 'Decision', 'Status', 'Posted', 'Salary', 'Min Exp', 'Sources', 'Matched Skills', 'Missing Skills', 'Primary URL']
+  const lines = [
+    header.join(','),
+    ...jobs.map((j) => [
+      Math.round(j.score), j.title, j.company, j.location, DECISION_LABEL[j.decision],
+      JOB_STATUS_LABEL[j.status], j.postedAt ?? '', j.salary, j.minExperience ?? '',
+      j.sources.join(' | '), j.matchedSkills.join(' | '), j.missingSkills.join(' | '), primaryUrl(j),
+    ].map(csvCell).join(',')),
+  ]
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `jobradar-jobs-${new Date().toISOString().slice(0, 10)}.csv`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+function JobsTab({ client, notify, onTailor, version, onChanged, thresholds, onOpenPortals, onOpenPortalsWithRoles, onOpenFlow, fit }: {
   client: JobRadarClient; notify: JobRadarProps['notify']; onTailor: JobRadarProps['onTailor']
-  version: number; onChanged: () => void; thresholds?: { match: number; review: number }; onOpenPortals: () => void; fit: FitProps
+  version: number; onChanged: () => void; thresholds?: { match: number; review: number }
+  onOpenPortals: () => void; onOpenPortalsWithRoles: (roles: string[]) => void; onOpenFlow: () => void; fit: FitProps
 }) {
   const [filters, setFilters] = useState<JobFilters>(NO_FILTERS)
   const [page, setPage] = useState(1)
   const [items, setItems] = useState<JobSummary[]>([])
   const [total, setTotal] = useState(0)
+  const [facets, setFacets] = useState<JobFacets | null>(null)
+  const [coverage, setCoverage] = useState<SourceCoverage | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [retry, setRetry] = useState(0)
@@ -349,34 +400,79 @@ function JobsTab({ client, notify, onTailor, version, onChanged, thresholds, onO
   const open = (id: string, check = false) => { setAutoFit(check); setSelected(id) }
   const [knownSources, setKnownSources] = useState<string[]>([])
   const [selected, setSelected] = useState<string | null>(null)
+  const [checkedIds, setCheckedIds] = useState<string[]>([])
   const [pasteUrl, setPasteUrl] = useState('')
   const [pasteText, setPasteText] = useState('')
   const [busy, setBusy] = useState('')
   const [hideSamples, setHideSamples] = useState(false)
+
+  // AI Title Discovery bar
+  const [titleQuery, setTitleQuery] = useState('')
+  const [expanded, setExpanded] = useState<ExpandedRoles | null>(null)
+  const [expanding, setExpanding] = useState(false)
+
   const closeDrawer = useCallback(() => setSelected(null), [])
+
+  // Load source coverage (LinkedIn/Naukri/Indeed/Free/ATS status)
+  useEffect(() => {
+    let cancelled = false
+    client.sourceCoverage().then((c) => { if (!cancelled) setCoverage(c) }).catch(() => { /* older server */ })
+    return () => { cancelled = true }
+  }, [client, version, retry])
 
   useEffect(() => {
     let cancelled = false
     const t = setTimeout(() => {
       setLoading(true)
       const min = filters.minScore.trim() === '' ? null : Number(filters.minScore)
+      const age = filters.maxAgeDays.trim() === '' ? null : Number(filters.maxAgeDays)
       client.listJobs({
-        decision: filters.decision, status: filters.status, minScore: Number.isFinite(min) ? min : null,
-        source: filters.source, q: filters.q, page, pageSize: PAGE_SIZE,
+        decision: filters.decision, status: filters.status,
+        minScore: Number.isFinite(min) ? min : null,
+        source: filters.source, q: filters.q, sort: filters.sort,
+        maxAgeDays: age && Number.isFinite(age) ? age : null,
+        remoteOnly: filters.remoteOnly, hideClosed: filters.hideClosed, hideRejected: filters.hideRejected,
+        page, pageSize: PAGE_SIZE,
         excludeSource: hideSamples ? 'sample' : undefined,
       }).then((r) => {
         if (cancelled) return
         setLoadError('')
         setItems(r.items)
         setTotal(r.total)
-        setKnownSources((prev) => [...new Set([...prev, ...r.items.flatMap((j) => j.sources)])].sort())
+        if (r.facets) {
+          setFacets(r.facets)
+          setKnownSources(Object.keys(r.facets.sources).sort())
+        } else {
+          setKnownSources((prev) => [...new Set([...prev, ...r.items.flatMap((j) => j.sources)])].sort())
+        }
+        setCheckedIds([])
       }).catch((e) => { if (!cancelled) setLoadError(errText(e)) })
         .finally(() => { if (!cancelled) setLoading(false) })
-    }, 250)
+    }, 200)
     return () => { cancelled = true; clearTimeout(t) }
   }, [client, filters, page, version, hideSamples, retry])
 
   function setFilter<K extends keyof JobFilters>(k: K, v: JobFilters[K]) { setFilters((f) => ({ ...f, [k]: v })); setPage(1) }
+
+  function applyQuickView(view: QuickView) {
+    setPage(1)
+    setFilters((f) => {
+      const base = { ...f, decision: '' as Decision | '', status: '' as JobStatus | '', hideRejected: false }
+      if (view === 'match') return { ...base, decision: 'match' }
+      if (view === 'review') return { ...base, decision: 'review' }
+      if (view === 'rejected') return { ...base, decision: 'rejected' }
+      if (view === 'shortlisted') return { ...base, status: 'shortlisted' }
+      if (view === 'applied') return { ...base, status: 'applied' }
+      return base
+    })
+  }
+
+  const activeView: QuickView =
+    filters.decision === 'match' ? 'match'
+      : filters.decision === 'review' ? 'review'
+        : filters.decision === 'rejected' ? 'rejected'
+          : filters.status === 'shortlisted' ? 'shortlisted'
+            : filters.status === 'applied' ? 'applied' : 'all'
 
   async function tailor(id: string) {
     try {
@@ -386,11 +482,22 @@ function JobsTab({ client, notify, onTailor, version, onChanged, thresholds, onO
     } catch (e) { notify(errText(e), true) }
   }
 
-  async function shortlist(id: string) {
-    setBusy(`short:${id}`)
+  async function moveRow(id: string, to: JobStatus, label: string) {
+    setBusy(`${to}:${id}`)
     try {
-      await client.setJobStatus(id, 'shortlisted')
-      notify('Shortlisted. You can now send it to ApplyForge.')
+      await client.setJobStatus(id, to)
+      notify(label)
+      onChanged()
+    } catch (e) { notify(errText(e), true) } finally { setBusy('') }
+  }
+
+  async function bulkMove(to: JobStatus) {
+    if (!checkedIds.length) return
+    setBusy(`bulk:${to}`)
+    try {
+      const r = await client.bulkSetStatus(checkedIds, to)
+      notify(`Updated ${r.updated} job${r.updated === 1 ? '' : 's'}${r.skipped ? ` (${r.skipped} skipped)` : ''}.`)
+      setCheckedIds([])
       onChanged()
     } catch (e) { notify(errText(e), true) } finally { setBusy('') }
   }
@@ -428,15 +535,158 @@ function JobsTab({ client, notify, onTailor, version, onChanged, thresholds, onO
     } catch (e) { notify(errText(e), true) } finally { setBusy('') }
   }
 
+  async function enableFree() {
+    setBusy('enable-free')
+    try {
+      const r = await client.enableFreeSources()
+      const total = r.added.length + r.enabled.length
+      notify(total ? `Enabled ${total} free job source${total === 1 ? '' : 's'} (Remotive, Arbeitnow, Remote OK, Himalayas). Press Run now to fetch jobs!` : 'All free job sources are already enabled.')
+      onChanged()
+    } catch (e) { notify(errText(e), true) } finally { setBusy('') }
+  }
+
+  async function runExpand() {
+    const q = titleQuery.trim()
+    if (!q) { notify('Enter a job title first (e.g. AI Engineer).', true); return }
+    setExpanding(true)
+    try {
+      const r = await client.expandRoles(q)
+      setExpanded(r)
+      notify(`Found ${r.roles.length} related titles${r.fromAi ? ' via AI' : ' via synonyms'}.`)
+    } catch (e) { notify(errText(e), true) } finally { setExpanding(false) }
+  }
+
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
-  // The server already leaves samples out (excludeSource); this also covers an older server.
   const shown = hideSamples ? items.filter((j) => !isSampleJob(j.sources)) : items
   const hidden = items.length - shown.length
+  const filtered = hideSamples || filters.decision !== '' || filters.status !== '' || filters.minScore !== ''
+    || filters.source !== '' || filters.q !== '' || filters.maxAgeDays !== '' || filters.remoteOnly
+    || filters.hideClosed || filters.hideRejected
 
-  const filtered = hideSamples || Object.values(filters).some(Boolean)
+  const allChecked = shown.length > 0 && shown.every((j) => checkedIds.includes(j.id))
+  const toggleAll = () => setCheckedIds(allChecked ? [] : shown.map((j) => j.id))
+  const toggleOne = (id: string) => setCheckedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+
+  const portalsMissingKey = coverage && !coverage.hasJsearchKey && !coverage.hasGmailKey
 
   return (
     <div className="jr-stack">
+      {/* AI Title Search & Quick Discovery */}
+      <section className="jr-hero" aria-label="AI title discovery">
+        <div className="jr-hero-main">
+          <div className="jr-hero-title">
+            <Sparkles size={15} aria-hidden="true" />
+            <b>Discover jobs by title across platforms</b>
+          </div>
+          <form className="jr-hero-form" onSubmit={(e) => { e.preventDefault(); void runExpand() }}>
+            <input value={titleQuery} onChange={(e) => setTitleQuery(e.target.value)}
+              placeholder="Enter target title (e.g. AI Engineer, SDE, Backend Developer)" aria-label="Target job title" />
+            <button type="submit" className="jr-btn primary" disabled={expanding || !titleQuery.trim()}>
+              <Sparkles size={13} aria-hidden="true" /> {expanding ? 'Expanding…' : 'AI expand'}
+            </button>
+            {titleQuery.trim() && (
+              <button type="button" className="jr-btn" onClick={() => onOpenPortalsWithRoles([titleQuery.trim()])}>
+                <Globe size={13} aria-hidden="true" /> Search portals
+              </button>
+            )}
+          </form>
+        </div>
+
+        {expanded && (
+          <div className="jr-expanded">
+            <div className="jr-expanded-row">
+              <span className="jr-dim"><b>Titles</b> ({expanded.fromAi ? 'AI' : 'synonyms'}):</span>
+              <div className="jr-chips">
+                {expanded.roles.map((r) => (
+                  <button key={r} type="button" className="jr-portal" onClick={() => { setFilter('q', r); notify(`Filtered by "${r}"`) }}>{r}</button>
+                ))}
+              </div>
+            </div>
+            {expanded.keywords.length > 0 && (
+              <div className="jr-expanded-row">
+                <span className="jr-dim"><b>Keywords:</b></span>
+                <div className="jr-tags good">{expanded.keywords.slice(0, 10).map((k) => <span key={k}>{k}</span>)}</div>
+              </div>
+            )}
+            <div className="jr-form-actions">
+              <button type="button" className="jr-btn primary small" onClick={() => onOpenPortalsWithRoles(expanded.roles)}>
+                <Globe size={12} aria-hidden="true" /> Open all {expanded.roles.length} titles on LinkedIn, Naukri, Indeed &amp; more
+              </button>
+              <button type="button" className="jr-link" onClick={() => setExpanded(null)}>Dismiss</button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Platform / Source Coverage Strip */}
+      {coverage && (
+        <section className="jr-panel jr-coverage" aria-label="Platform coverage">
+          <div className="jr-coverage-head">
+            <span className="jr-dim"><b>Platforms</b> · click any source to filter</span>
+            <div className="jr-coverage-actions">
+              {coverage.missingFree.length > 0 && (
+                <button type="button" className="jr-btn small primary" disabled={busy === 'enable-free'} onClick={() => void enableFree()}>
+                  <Plus size={12} aria-hidden="true" /> {busy === 'enable-free' ? 'Enabling…' : `Enable ${coverage.missingFree.length} free feeds`}
+                </button>
+              )}
+              {portalsMissingKey && (
+                <button type="button" className="jr-btn small" onClick={onOpenFlow}>
+                  <KeyRound size={12} aria-hidden="true" /> Connect LinkedIn / Naukri / Indeed
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="jr-source-strip">
+            {coverage.items.map((s) => {
+              const active = filters.source === s.id
+              const tone = s.jobs > 0 ? 'good' : s.configured ? 'info' : 'muted'
+              return (
+                <button key={s.id} type="button" className={`jr-source-pill ${tone}${active ? ' selected' : ''}`}
+                  title={`${s.label}: ${s.note}${s.needsKey && !s.hasKey ? ' (needs key)' : s.enabled ? ' (on)' : ' (off)'}`}
+                  onClick={() => setFilter('source', active ? '' : s.id)}>
+                  <i className={`jr-health-dot ${s.jobs > 0 ? 'good' : s.configured ? 'info' : 'off'}`} />
+                  <span>{s.label}</span>
+                  <b>{s.jobs}</b>
+                </button>
+              )
+            })}
+          </div>
+          {portalsMissingKey && (
+            <p className="jr-coverage-note">
+              <TriangleAlert size={13} aria-hidden="true" />
+              <span>LinkedIn, Naukri, and Indeed need either the free <b>JSearch (Google Jobs)</b> key in <b>Flow</b> or <b>Gmail job alerts</b> connected. You can also search them directly in the <button type="button" className="jr-link" onClick={onOpenPortals}>Portals tab</button>.</span>
+            </p>
+          )}
+        </section>
+      )}
+
+      {/* Clickable KPI Cards */}
+      {facets && (
+        <div className="jr-kpis" aria-label="Job counts">
+          <button type="button" className={`jr-kpi${activeView === 'all' && !filters.remoteOnly && !filters.maxAgeDays ? ' selected' : ''}`}
+            onClick={() => { setFilters(NO_FILTERS); setPage(1) }}>
+            <span>All jobs</span><b>{facets.totalAll}</b>
+          </button>
+          <button type="button" className={`jr-kpi good${activeView === 'match' ? ' selected' : ''}`} onClick={() => applyQuickView('match')}>
+            <span>Matches</span><b>{facets.decisions.match}</b>
+          </button>
+          <button type="button" className={`jr-kpi warn${activeView === 'review' ? ' selected' : ''}`} onClick={() => applyQuickView('review')}>
+            <span>Needs review</span><b>{facets.decisions.review}</b>
+          </button>
+          <button type="button" className={`jr-kpi info${filters.maxAgeDays === '1' ? ' selected' : ''}`}
+            onClick={() => { setFilter('maxAgeDays', filters.maxAgeDays === '1' ? '' : '1'); setFilter('sort', 'newest') }}>
+            <span>Fresh (24h)</span><b>{facets.fresh24h}</b>
+          </button>
+          <button type="button" className={`jr-kpi${filters.remoteOnly ? ' selected' : ''}`}
+            onClick={() => setFilter('remoteOnly', !filters.remoteOnly)}>
+            <span>Remote</span><b>{facets.remote}</b>
+          </button>
+          <button type="button" className={`jr-kpi good${activeView === 'shortlisted' ? ' selected' : ''}`} onClick={() => applyQuickView('shortlisted')}>
+            <span>Shortlisted</span><b>{facets.statuses.shortlisted ?? 0}</b>
+          </button>
+        </div>
+      )}
+
       {adding && <form className="jr-panel jr-paste" aria-label="Add a job by link" onSubmit={(e) => { e.preventDefault(); void paste() }}>
         <h3><Link2 size={13} aria-hidden="true" /> Add a job by link</h3>
         <label className="jr-field"><span>Job link</span><input autoFocus type="url" value={pasteUrl} onChange={(e) => setPasteUrl(e.target.value)} placeholder="https://…" /></label>
@@ -448,8 +698,40 @@ function JobsTab({ client, notify, onTailor, version, onChanged, thresholds, onO
       </form>}
 
       <div className="jr-panel">
+        {/* Quick view tabs */}
+        <div className="jr-quicktabs" role="tablist" aria-label="Job view filters">
+          {([
+            ['all', 'All', facets?.totalAll],
+            ['match', 'Matches', facets?.decisions.match],
+            ['review', 'Review', facets?.decisions.review],
+            ['shortlisted', 'Shortlisted', facets?.statuses.shortlisted ?? 0],
+            ['applied', 'Applied', facets?.statuses.applied ?? 0],
+            ['rejected', 'Rejected', facets?.decisions.rejected],
+          ] as [QuickView, string, number | undefined][]).map(([id, label, count]) => (
+            <button key={id} type="button" role="tab" aria-selected={activeView === id}
+              className={`jr-qtab${activeView === id ? ' selected' : ''}`} onClick={() => applyQuickView(id)}>
+              {label}{count !== undefined && <span className="jr-qcount">{count}</span>}
+            </button>
+          ))}
+        </div>
+
+        {/* Rich filter toolbar */}
         <div className="jr-filterbar">
-          <input aria-label="Search" type="search" className="jr-search" placeholder="Search title, company, skills" value={filters.q} onChange={(e) => setFilter('q', e.target.value)} />
+          <input aria-label="Search" type="search" className="jr-search" placeholder="Search title, company, location, or JD skills" value={filters.q} onChange={(e) => setFilter('q', e.target.value)} />
+          <select aria-label="Sort by" value={filters.sort} onChange={(e) => setFilter('sort', e.target.value as JobSort)}>
+            <option value="newest">Sort: Newest posted</option>
+            <option value="score">Sort: Best score</option>
+            <option value="seen">Sort: Recently found</option>
+            <option value="company">Sort: Company A–Z</option>
+          </select>
+          <select aria-label="Posted within" value={filters.maxAgeDays} onChange={(e) => setFilter('maxAgeDays', e.target.value)}>
+            <option value="">Any time</option>
+            <option value="1">Last 24 hours</option>
+            <option value="3">Last 3 days</option>
+            <option value="7">Last 7 days</option>
+            <option value="14">Last 14 days</option>
+            <option value="30">Last 30 days</option>
+          </select>
           <select aria-label="Decision" value={filters.decision} onChange={(e) => setFilter('decision', e.target.value as Decision | '')}>
             <option value="">All decisions</option>{DECISIONS.map((d) => <option key={d} value={d}>{DECISION_LABEL[d]}</option>)}
           </select>
@@ -458,43 +740,109 @@ function JobsTab({ client, notify, onTailor, version, onChanged, thresholds, onO
           </select>
           <input aria-label="Minimum score" type="number" min={0} max={100} placeholder="Min score" value={filters.minScore} onChange={(e) => setFilter('minScore', e.target.value)} />
           <select aria-label="Source" value={filters.source} onChange={(e) => setFilter('source', e.target.value)}>
-            <option value="">All sources</option>{knownSources.map((s) => <option key={s} value={s}>{sourceLabel(s)}</option>)}
+            <option value="">All sources</option>
+            {knownSources.map((s) => (
+              <option key={s} value={s}>{sourceLabel(s)}{facets?.sources[s] ? ` (${facets.sources[s]})` : ''}</option>
+            ))}
           </select>
-          <label className="jr-check"><input type="checkbox" checked={hideSamples} onChange={(e) => { setHideSamples(e.target.checked); setPage(1) }} /> Hide sample jobs</label>
-          {filtered && <button className="jr-link" onClick={() => { setFilters(NO_FILTERS); setHideSamples(false); setPage(1) }}>Clear filters</button>}
+        </div>
+
+        <div className="jr-filterbar-row2">
+          <div className="jr-toggles">
+            <label className="jr-check"><input type="checkbox" checked={filters.remoteOnly} onChange={(e) => setFilter('remoteOnly', e.target.checked)} /> Remote only</label>
+            <label className="jr-check"><input type="checkbox" checked={filters.hideClosed} onChange={(e) => setFilter('hideClosed', e.target.checked)} /> Hide closed</label>
+            <label className="jr-check"><input type="checkbox" checked={filters.hideRejected} onChange={(e) => setFilter('hideRejected', e.target.checked)} /> Hide rejected</label>
+            <label className="jr-check"><input type="checkbox" checked={hideSamples} onChange={(e) => { setHideSamples(e.target.checked); setPage(1) }} /> Hide sample jobs</label>
+            {filtered && <button className="jr-link" onClick={() => { setFilters(NO_FILTERS); setHideSamples(false); setPage(1) }}>Clear filters</button>}
+          </div>
           <div className="jr-filterbar-end">
-            <button className="jr-btn" onClick={() => void checkLinks()} disabled={busy === 'check'} title="Open each job link and mark the ones that have closed"><RefreshCw size={12} /> {busy === 'check' ? 'Checking…' : 'Check for closed jobs'}</button>
-            <button className="jr-btn primary" aria-expanded={adding} onClick={() => setAdding((a) => !a)}><Plus size={12} /> Add job by link</button>
+            <button className="jr-btn small" onClick={() => exportJobsCsv(shown)} disabled={!shown.length} title="Download visible jobs as CSV">
+              <Download size={12} /> CSV
+            </button>
+            <button className="jr-btn small" onClick={() => void checkLinks()} disabled={busy === 'check'} title="Open each job link and mark the ones that have closed">
+              <RefreshCw size={12} /> {busy === 'check' ? 'Checking…' : 'Check closed'}
+            </button>
+            <button className="jr-btn small primary" aria-expanded={adding} onClick={() => setAdding((a) => !a)}>
+              <Plus size={12} /> Add job by link
+            </button>
           </div>
         </div>
+
+        {/* Bulk action bar */}
+        {checkedIds.length > 0 && (
+          <div className="jr-bulkbar" role="status">
+            <span><b>{checkedIds.length}</b> selected</span>
+            <button type="button" className="jr-btn small primary" disabled={busy === 'bulk:shortlisted'} onClick={() => void bulkMove('shortlisted')}>
+              Shortlist selected
+            </button>
+            <button type="button" className="jr-btn small" disabled={busy === 'bulk:dismissed'} onClick={() => void bulkMove('dismissed')}>
+              Dismiss selected
+            </button>
+            <button type="button" className="jr-link" onClick={() => setCheckedIds([])}>Clear selection</button>
+          </div>
+        )}
 
         {loadError && <div className="jr-banner bad" role="alert"><TriangleAlert size={14} /> {loadError} <button className="jr-link" onClick={() => setRetry((n) => n + 1)}>Retry</button></div>}
 
         <table className="jr-table jobs">
-          <thead><tr><th className="jr-col-score">Score</th><th>Job</th><th className="jr-col-apply">Apply on</th><th className="jr-col-status">Status</th><th className="jr-col-actions"><span className="sr-only">Actions</span></th></tr></thead>
+          <thead>
+            <tr>
+              <th className="jr-col-check"><input type="checkbox" aria-label="Select all jobs on this page" checked={allChecked} onChange={toggleAll} /></th>
+              <th className="jr-col-score">Score</th>
+              <th>Job</th>
+              <th className="jr-col-apply">Apply on</th>
+              <th className="jr-col-status">Status</th>
+              <th className="jr-col-actions"><span className="sr-only">Actions</span></th>
+            </tr>
+          </thead>
           <tbody>
-            {shown.map((j) => (
-              <tr key={j.id} onClick={() => open(j.id)} className={`clickable ${selected === j.id ? 'selected' : ''} ${j.closed ? 'closed' : ''}`}>
-                <td><span className={`jr-score ${scoreTone(j.score, thresholds)}`} title="Match score out of 100">{Math.round(j.score)}</span></td>
-                <td className="jr-cell-main">
-                  <button type="button" className="jr-title-btn" onClick={(e) => { e.stopPropagation(); open(j.id) }}>{j.title}</button>
-                  {isSampleJob(j.sources) && <Pill tone="warn">Sample</Pill>} {j.closed && <Pill tone="muted">Closed</Pill>}
-                  <small className="jr-sub">{[j.company, j.location, DECISION_LABEL[j.decision]].filter(Boolean).join(' · ')}</small>
-                </td>
-                <td className="jr-cell-apply"><ApplyChips links={j.links} title={j.title} /></td>
-                <td className="jr-cell-status"><Pill tone={jobStatusTone(j.status)}>{JOB_STATUS_LABEL[j.status]}</Pill></td>
-                <td className="jr-row-actions" onClick={(e) => e.stopPropagation()}>
-                  {j.status === 'new' && <button className="jr-btn small" disabled={busy === `short:${j.id}`} onClick={() => void shortlist(j.id)}>Shortlist</button>}
-                  {canSendToApplyForge(j.status) && <button className="jr-btn small" disabled={busy === `send:${j.id}`} title="Send to ApplyForge" onClick={() => void send(j.id)}><Send size={11} /> {busy === `send:${j.id}` ? 'Sending…' : 'Send'}</button>}
-                  <button className="jr-btn small" title="Check whether your resume fits this job" onClick={() => open(j.id, true)}><FileSearch size={11} /> {lastFit(j.id)?.analysis ? `Fit ${lastFit(j.id)!.analysis!.report.total}` : 'Check fit'}</button>
-                  <button className="jr-btn small" title="Tailor your resume to this job" onClick={() => void tailor(j.id)}><WandSparkles size={11} /> Tailor</button>
-                </td>
-              </tr>
-            ))}
-            {!shown.length && <tr><td colSpan={5} className="jr-empty">
+            {shown.map((j) => {
+              const fresh = isFresh24h(j.postedAt ?? j.firstSeenAt)
+              return (
+                <tr key={j.id} onClick={() => open(j.id)} className={`clickable ${selected === j.id ? 'selected' : ''} ${j.closed ? 'closed' : ''}`}>
+                  <td className="jr-cell-check" onClick={(e) => e.stopPropagation()}>
+                    <input type="checkbox" aria-label={`Select ${j.title}`} checked={checkedIds.includes(j.id)} onChange={() => toggleOne(j.id)} />
+                  </td>
+                  <td><span className={`jr-score ${scoreTone(j.score, thresholds)}`} title="Match score out of 100">{Math.round(j.score)}</span></td>
+                  <td className="jr-cell-main">
+                    <div className="jr-title-line">
+                      <button type="button" className="jr-title-btn" onClick={(e) => { e.stopPropagation(); open(j.id) }}>{j.title}</button>
+                      {fresh && !j.closed && <Pill tone="info">New</Pill>}
+                      {isSampleJob(j.sources) && <Pill tone="warn">Sample</Pill>}
+                      {j.closed && <Pill tone="muted">Closed</Pill>}
+                    </div>
+                    <small className="jr-sub">
+                      {[j.company, j.location, j.minExperience !== null ? `${j.minExperience}+ yrs` : '', j.salary, DECISION_LABEL[j.decision]].filter(Boolean).join(' · ')}
+                      {(j.postedAt || j.firstSeenAt) && <> · <Clock size={10} className="jr-inline-ico" aria-hidden="true" /> {relativeTime(j.postedAt ?? j.firstSeenAt)}</>}
+                    </small>
+                    {(j.matchedSkills.length > 0 || j.missingSkills.length > 0) && (
+                      <div className="jr-row-skills">
+                        {j.matchedSkills.slice(0, 3).map((s) => <span key={s} className="jr-mini-tag good">{s}</span>)}
+                        {j.missingSkills.slice(0, 2).map((s) => <span key={s} className="jr-mini-tag warn">− {s}</span>)}
+                      </div>
+                    )}
+                  </td>
+                  <td className="jr-cell-apply"><ApplyChips links={j.links} title={j.title} /></td>
+                  <td className="jr-cell-status"><Pill tone={jobStatusTone(j.status)}>{JOB_STATUS_LABEL[j.status]}</Pill></td>
+                  <td className="jr-row-actions" onClick={(e) => e.stopPropagation()}>
+                    {j.status === 'new' && <>
+                      <button className="jr-btn small primary" disabled={busy === `shortlisted:${j.id}`} onClick={() => void moveRow(j.id, 'shortlisted', 'Shortlisted. Ready for tailoring or ApplyForge.')}>Shortlist</button>
+                      <button className="jr-icon" title="Dismiss job" aria-label={`Dismiss ${j.title}`} disabled={busy === `dismissed:${j.id}`} onClick={() => void moveRow(j.id, 'dismissed', 'Dismissed.')}><XCircle size={14} /></button>
+                    </>}
+                    {canSendToApplyForge(j.status) && <button className="jr-btn small" disabled={busy === `send:${j.id}`} title="Send to ApplyForge" onClick={() => void send(j.id)}><Send size={11} /> {busy === `send:${j.id}` ? 'Sending…' : 'Send'}</button>}
+                    <button className="jr-btn small" title="Check whether your resume fits this job" onClick={() => open(j.id, true)}><FileSearch size={11} /> {lastFit(j.id)?.analysis ? `Fit ${lastFit(j.id)!.analysis!.report.total}` : 'Fit'}</button>
+                    <button className="jr-btn small" title="Tailor your resume to this job" onClick={() => void tailor(j.id)}><WandSparkles size={11} /> Tailor</button>
+                  </td>
+                </tr>
+              )
+            })}
+            {!shown.length && <tr><td colSpan={6} className="jr-empty">
               {loading ? 'Loading jobs…' : loadError ? 'Jobs could not be loaded.' : hidden ? 'Only sample jobs on this page, and they are hidden.' : filtered ? 'No jobs match these filters.' : <>
-                No jobs yet. Press Run now to search your sources, or search the job portals directly.
-                <div className="jr-form-actions"><button className="jr-btn" onClick={onOpenPortals}>Search job portals</button></div>
+                No jobs yet. Enable the free feeds above and press Run now, or search LinkedIn, Naukri, and Indeed in Portals.
+                <div className="jr-form-actions">
+                  {coverage?.missingFree.length ? <button className="jr-btn primary" onClick={() => void enableFree()}>Enable free feeds</button> : null}
+                  <button className="jr-btn" onClick={onOpenPortals}>Search job portals</button>
+                </div>
               </>}
             </td></tr>}
           </tbody>
@@ -615,6 +963,21 @@ function JobDrawer({ id, client, notify, onTailor, onClose, onChanged, threshold
             onOpenReport={(analysis) => fit.onOpenAnalysis({ title: job.title, company: job.company, url: primaryUrl(job), jdText: analysis.jdText }, analysis)} />
 
           <div className="jr-drawer-actions">
+            {next.includes('shortlisted') && (
+              <button type="button" className="jr-btn primary" disabled={busy === 'status'} onClick={() => void move('shortlisted')}>
+                Shortlist
+              </button>
+            )}
+            {next.includes('applied') && (
+              <button type="button" className="jr-btn primary" disabled={busy === 'status'} onClick={() => void move('applied')}>
+                Mark applied
+              </button>
+            )}
+            {next.includes('dismissed') && (
+              <button type="button" className="jr-btn" disabled={busy === 'status'} onClick={() => void move('dismissed')}>
+                Dismiss
+              </button>
+            )}
             <label className="jr-field inline"><span>Status</span>
               <select value="" disabled={!next.length || busy === 'status'} onChange={(e) => e.target.value && void move(e.target.value as JobStatus)}>
                 <option value="">{next.length ? `Move from ${JOB_STATUS_LABEL[job.status]}…` : 'No further moves'}</option>

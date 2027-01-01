@@ -41,12 +41,19 @@ export function portalLinks({ role, location, years, days }: PortalQuery): Porta
       query: q, locations: remote ? '' : loc, experienceRanges: y == null ? '' : `${y}~${y}` })}` },
     { portal: 'Glassdoor', url: `https://www.glassdoor.co.in/Job/jobs.htm?${params({ 'sc.keyword': q, locKeyword: loc, fromAge: age })}` },
     { portal: 'Google Jobs', url: `https://www.google.com/search?${params({ q: `${q} jobs${loc ? ` ${remote ? 'remote' : `in ${loc}`}` : ''}`, ibp: 'htl;jobs' })}` },
+    { portal: 'Wellfound', url: `https://wellfound.com/jobs?${params({ query: q })}` },
+    { portal: 'Instahyre', url: `https://www.instahyre.com/search-jobs/?${params({ q, l: remote ? 'Work From Home' : loc })}` },
+    { portal: 'Cutshort', url: `https://cutshort.io/jobs/${slug(q) || 'software'}-jobs` },
   ]
 }
 
 const PORTAL_NAMES: Record<string, string> = {
   linkedin: 'LinkedIn', naukri: 'Naukri', indeed: 'Indeed', glassdoor: 'Glassdoor', foundit: 'Foundit',
-  monster: 'Monster', linkedin_alert: 'LinkedIn alert', naukri_alert: 'Naukri alert', instahyre: 'Instahyre', wellfound: 'Wellfound', jsearch: 'Google Jobs', ziprecruiter: 'ZipRecruiter',
+  monster: 'Monster', linkedin_alert: 'LinkedIn alert', naukri_alert: 'Naukri alert',
+  indeed_alert: 'Indeed alert', foundit_alert: 'Foundit alert',
+  instahyre: 'Instahyre', wellfound: 'Wellfound', cutshort: 'Cutshort', jsearch: 'Google Jobs',
+  ziprecruiter: 'ZipRecruiter', remoteok: 'Remote OK', workatastartup: 'YC Jobs',
+  remotive: 'Remotive', arbeitnow: 'Arbeitnow', himalayas: 'Himalayas', smartrecruiters: 'SmartRecruiters',
 }
 
 /** A readable label for a job's source: 'naukri' -> 'Naukri', 'greenhouse' -> 'Greenhouse'. */

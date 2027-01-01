@@ -208,10 +208,63 @@ export type Settings = z.infer<typeof SettingsSchema>
 
 /* ---------- endpoint response envelopes ---------- */
 
+export const JobFacetsSchema = z.object({
+  totalAll: num,
+  decisions: z.object({ match: num, review: num, rejected: num }),
+  statuses: z.record(z.string(), num).default({}),
+  sources: z.record(z.string(), num).default({}),
+  remote: num,
+  closed: num,
+  fresh24h: num,
+  fresh7d: num,
+})
+export type JobFacets = z.infer<typeof JobFacetsSchema>
+
 export const JobListSchema = z.object({
   items: z.array(JobSummarySchema), total: num, page: num, pageSize: num,
+  facets: JobFacetsSchema.optional(),
 })
 export type JobList = z.infer<typeof JobListSchema>
+
+export const BulkStatusResultSchema = z.object({ updated: num, skipped: num })
+export type BulkStatusResult = z.infer<typeof BulkStatusResultSchema>
+
+export const ExpandedRolesSchema = z.object({
+  roles: z.array(z.string()),
+  keywords: z.array(z.string()),
+  queries: z.array(z.string()),
+  fromAi: z.boolean(),
+})
+export type ExpandedRoles = z.infer<typeof ExpandedRolesSchema>
+
+export const SourceCoverageItemSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  kind: z.string(),
+  enabled: z.boolean(),
+  needsKey: z.boolean(),
+  configured: z.boolean(),
+  hasKey: z.boolean(),
+  jobs: num,
+  note: str,
+})
+export type SourceCoverageItem = z.infer<typeof SourceCoverageItemSchema>
+
+export const SourceCoverageSchema = z.object({
+  items: z.array(SourceCoverageItemSchema),
+  hasJsearchKey: z.boolean(),
+  hasGmailKey: z.boolean(),
+  missingFree: z.array(z.string()),
+  totalJobs: num,
+})
+export type SourceCoverage = z.infer<typeof SourceCoverageSchema>
+
+export const EnableFreeResultSchema = z.object({
+  ok: z.boolean(),
+  added: z.array(z.string()),
+  enabled: z.array(z.string()),
+})
+export type EnableFreeResult = z.infer<typeof EnableFreeResultSchema>
 
 export const ApplyForgeResultSchema = z.object({
   ok: z.literal(true), applyforgeJobId: z.string(), alreadySent: z.boolean(),
@@ -277,6 +330,8 @@ export type People = z.infer<typeof PeopleSchema>
 export const FitCheckSchema = AnalyzeResultSchema.extend({ jobId: z.string(), jdText: z.string() })
 export type FitCheck = z.infer<typeof FitCheckSchema>
 
+export type JobSort = 'score' | 'newest' | 'seen' | 'company'
+
 /** Query for GET /jobs. Empty values are left out of the query string. */
 export interface JobsQuery {
   status?: JobStatus | ''
@@ -286,6 +341,11 @@ export interface JobsQuery {
   /** Drops jobs whose sources are all of this kind (e.g. "sample"); totals reflect it. */
   excludeSource?: string
   q?: string
+  sort?: JobSort
+  maxAgeDays?: number | null
+  remoteOnly?: boolean
+  hideClosed?: boolean
+  hideRejected?: boolean
   page?: number
   pageSize?: number
 }

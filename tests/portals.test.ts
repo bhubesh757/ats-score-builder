@@ -7,7 +7,7 @@ const links = (q: Partial<Parameters<typeof portalLinks>[0]> = {}) =>
 describe('portalLinks', () => {
   it('builds one https link per portal with the role, place, experience and age', () => {
     const l = links()
-    expect(Object.keys(l)).toEqual(['LinkedIn', 'Naukri', 'Indeed', 'Foundit', 'Glassdoor', 'Google Jobs'])
+    expect(Object.keys(l)).toEqual(['LinkedIn', 'Naukri', 'Indeed', 'Foundit', 'Glassdoor', 'Google Jobs', 'Wellfound', 'Instahyre', 'Cutshort'])
     expect(Object.values(l).every((u) => u.protocol === 'https:')).toBe(true)
     expect(l.LinkedIn.searchParams.get('keywords')).toBe('SRE')
     expect(l.LinkedIn.searchParams.get('f_E')).toBe('2,3')

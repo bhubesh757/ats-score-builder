@@ -466,14 +466,27 @@ class Store:
 
     def list_jobs(self, *, status: str | None = None, decision: str | None = None, min_score: int | None = None,
                   source: str | None = None, q: str | None = None, page: int = 1, page_size: int = 50,
-                  exclude_source: str | None = None) -> tuple[list[dict], int]:
+                  exclude_source: str | None = None, sort: str = "score", max_age_days: int | None = None,
+                  remote_only: bool = False, hide_closed: bool = False, hide_rejected: bool = False,
+                  now: datetime | None = None) -> tuple[list[dict], int]:
         where, args = ["1=1"], []
         if status:
             where.append("status=?"); args.append(status)
         if decision:
             where.append("decision=?"); args.append(decision)
+        elif hide_rejected:
+            where.append("decision!='rejected'")
         if min_score is not None:
             where.append("score>=?"); args.append(min_score)
+        if hide_closed:
+            where.append("closed=0")
+        if remote_only:
+            where.append("(LOWER(location) LIKE '%remote%' OR LOWER(location) LIKE '%work from home%' "
+                         "OR LOWER(location) LIKE '%wfh%')")
+        if max_age_days is not None and max_age_days > 0:
+            cutoff = iso((now or utcnow()) - timedelta(days=max_age_days))
+            where.append("(posted_at>=? OR (posted_at IS NULL AND first_seen_at>=?))")
+            args += [cutoff, cutoff]
         if source:
             where.append("id IN (SELECT job_id FROM job_links WHERE source=?)"); args.append(source)
         if exclude_source:  # drop a job only when every one of its links is from that source
@@ -483,12 +496,55 @@ class Store:
                          f"AND id NOT IN (SELECT job_id FROM job_links WHERE NOT {theirs}))")
             args += match * 2
         if q:
-            where.append("(title LIKE ? OR company LIKE ? OR location LIKE ?)"); args += [f"%{q}%"] * 3
+            like = f"%{q}%"
+            where.append("(title LIKE ? OR company LIKE ? OR location LIKE ? OR matched LIKE ? OR jd_text LIKE ?)")
+            args += [like] * 5
+        order_by = {
+            "newest": "COALESCE(posted_at, first_seen_at) DESC, score DESC",
+            "seen": "first_seen_at DESC, score DESC",
+            "company": "LOWER(COALESCE(company, '')) ASC, score DESC",
+        }.get(sort, "score DESC, last_seen_at DESC")
         w = " AND ".join(where)
         total = self._q(f"SELECT COUNT(*) c FROM jobs WHERE {w}", args)[0]["c"]
-        rows = self._q(f"SELECT * FROM jobs WHERE {w} ORDER BY score DESC, last_seen_at DESC LIMIT ? OFFSET ?",
+        rows = self._q(f"SELECT * FROM jobs WHERE {w} ORDER BY {order_by} LIMIT ? OFFSET ?",
                        [*args, page_size, (page - 1) * page_size])
         return [self._job_row(r) for r in rows], int(total)
+
+    def job_facets(self, now: datetime | None = None) -> dict[str, Any]:
+        """Counts across ALL stored jobs so UI filter dropdowns and KPI cards stay accurate across pages."""
+        ref = now or utcnow()
+        cut_24h = iso(ref - timedelta(hours=24))
+        cut_7d = iso(ref - timedelta(days=7))
+        with self.lock:
+            total_all = int(self.conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0])
+            decisions = {r[0]: int(r[1]) for r in self.conn.execute(
+                "SELECT decision, COUNT(*) FROM jobs GROUP BY decision").fetchall()}
+            statuses = {r[0]: int(r[1]) for r in self.conn.execute(
+                "SELECT status, COUNT(*) FROM jobs GROUP BY status").fetchall()}
+            sources = {r[0]: int(r[1]) for r in self.conn.execute(
+                "SELECT source, COUNT(DISTINCT job_id) FROM job_links GROUP BY source ORDER BY COUNT(DISTINCT job_id) DESC"
+            ).fetchall()}
+            remote = int(self.conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE LOWER(location) LIKE '%remote%' "
+                "OR LOWER(location) LIKE '%work from home%' OR LOWER(location) LIKE '%wfh%'").fetchone()[0])
+            closed = int(self.conn.execute("SELECT COUNT(*) FROM jobs WHERE closed=1").fetchone()[0])
+            fresh_24h = int(self.conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE posted_at>=? OR (posted_at IS NULL AND first_seen_at>=?)",
+                (cut_24h, cut_24h)).fetchone()[0])
+            fresh_7d = int(self.conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE posted_at>=? OR (posted_at IS NULL AND first_seen_at>=?)",
+                (cut_7d, cut_7d)).fetchone()[0])
+        return {
+            "totalAll": total_all,
+            "decisions": {"match": decisions.get("match", 0), "review": decisions.get("review", 0),
+                          "rejected": decisions.get("rejected", 0)},
+            "statuses": statuses,
+            "sources": sources,
+            "remote": remote,
+            "closed": closed,
+            "fresh24h": fresh_24h,
+            "fresh7d": fresh_7d,
+        }
 
     def recent_jobs(self, limit: int = 20) -> list[dict]:
         rows = self._q("SELECT * FROM jobs ORDER BY last_seen_at DESC, rowid DESC LIMIT ?", (limit,))
