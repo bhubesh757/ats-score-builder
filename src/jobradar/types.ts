@@ -27,6 +27,18 @@ export type RunStatus = z.infer<typeof RunStatusSchema>
 export const JobLinkSchema = z.object({ source: str, url: z.string() })
 export type JobLink = z.infer<typeof JobLinkSchema>
 
+export const ValidityCheckSchema = z.object({
+  status: z.enum(['ok', 'warn', 'error']),
+  code: z.string(),
+  label: z.string(),
+})
+export type ValidityCheck = z.infer<typeof ValidityCheckSchema>
+
+export const JOB_BUCKETS = ['today', 'strong', 'good', 'stretch', 'low', 'needs_jd', 'invalid'] as const
+export type JobBucket = (typeof JOB_BUCKETS)[number]
+export type JobValidity = 'valid' | 'caution' | 'needs_jd' | 'invalid'
+export type WorkMode = 'remote' | 'hybrid' | 'onsite' | 'unknown'
+
 export const JobSummarySchema = z.object({
   id: z.string(),
   company: str,
@@ -48,6 +60,20 @@ export const JobSummarySchema = z.object({
   applyforgeJobId: z.string().nullish().transform((v) => v ?? null),
   firstSeenAt: str,
   lastSeenAt: str,
+  // v2 validation, bucketing & enrichment (optional for backward compatibility with older fixtures)
+  validity: z.enum(['valid', 'caution', 'needs_jd', 'invalid']).optional(),
+  validityReason: z.string().optional(),
+  bucket: z.enum(['strong', 'good', 'stretch', 'low', 'needs_jd', 'invalid']).optional(),
+  checks: z.array(ValidityCheckSchema).optional(),
+  ghostScore: z.number().optional(),
+  scamFlags: z.array(z.string()).optional(),
+  isAgency: z.boolean().optional(),
+  directApply: z.boolean().optional(),
+  workMode: z.enum(['remote', 'hybrid', 'onsite', 'unknown']).optional(),
+  salaryLpa: z.string().optional(),
+  whyNotHigher: z.array(z.string()).optional(),
+  dateGroup: z.string().optional(),
+  ageDays: z.number().nullish(),
 })
 export type JobSummary = z.infer<typeof JobSummarySchema>
 
@@ -217,6 +243,17 @@ export const JobFacetsSchema = z.object({
   closed: num,
   fresh24h: num,
   fresh7d: num,
+  // v2 optional facets
+  buckets: z.object({
+    strong: num, good: num, stretch: num, low: num, needs_jd: num, invalid: num, today: num,
+  }).optional(),
+  workModes: z.object({
+    remote: num, hybrid: num, onsite: num, unknown: num,
+  }).optional(),
+  directApply: num.optional(),
+  scamFlagged: num.optional(),
+  ghostFlagged: num.optional(),
+  todayIso: z.string().optional(),
 })
 export type JobFacets = z.infer<typeof JobFacetsSchema>
 
@@ -330,7 +367,165 @@ export type People = z.infer<typeof PeopleSchema>
 export const FitCheckSchema = AnalyzeResultSchema.extend({ jobId: z.string(), jdText: z.string() })
 export type FitCheck = z.infer<typeof FitCheckSchema>
 
-export type JobSort = 'score' | 'newest' | 'seen' | 'company'
+/* ---------- v2 website scan, search-all, watchlist, views, analytics ---------- */
+
+export const DetectedAtsSchema = z.object({
+  provider: z.string(),
+  slug: z.string(),
+})
+
+export const ScanWebsiteResultSchema = z.object({
+  url: z.string(),
+  steps: z.array(z.string()).default([]),
+  detectedAts: z.array(DetectedAtsSchema).default([]),
+  warnings: z.array(z.string()).default([]),
+  discovered: num,
+  saved: num,
+  buckets: z.record(z.string(), num).default({}),
+  jobs: z.array(JobSummarySchema).default([]),
+})
+export type ScanWebsiteResult = z.infer<typeof ScanWebsiteResultSchema>
+
+export const SearchAllSourceResultSchema = z.object({
+  source: z.string(),
+  label: z.string(),
+  status: z.string(),
+  fetched: num,
+  message: str,
+})
+
+export const SearchAllResultSchema = z.object({
+  title: str,
+  expandedRoles: z.array(z.string()).default([]),
+  fromAi: z.boolean(),
+  results: z.array(SearchAllSourceResultSchema).default([]),
+  fetched: num,
+  saved: num,
+  buckets: z.record(z.string(), num).default({}),
+  portalLinks: z.array(z.object({ portal: z.string(), url: z.string() })).default([]),
+})
+export type SearchAllResult = z.infer<typeof SearchAllResultSchema>
+
+export const WatchlistSiteSchema = z.object({
+  id: num,
+  url: z.string(),
+  label: str,
+  detectedAts: z.array(DetectedAtsSchema).default([]),
+  lastScannedAt: optIso,
+  lastJobCount: num,
+  lastStatus: str,
+  enabled: z.boolean(),
+  createdAt: str,
+})
+export type WatchlistSite = z.infer<typeof WatchlistSiteSchema>
+
+export const WatchlistListSchema = z.object({
+  items: z.array(WatchlistSiteSchema),
+})
+
+export const SavedViewSchema = z.object({
+  id: num,
+  name: z.string(),
+  query: z.record(z.string(), z.unknown()).default({}),
+  createdAt: str,
+})
+export type SavedView = z.infer<typeof SavedViewSchema>
+
+export const SavedViewListSchema = z.object({
+  items: z.array(SavedViewSchema),
+})
+
+export const JobRadarAnalyticsSchema = z.object({
+  totalJobs: num,
+  funnel: z.array(z.object({ stage: z.string(), count: num })),
+  daily: z.array(z.object({ date: z.string(), count: num })),
+  sources: z.array(z.object({
+    source: z.string(),
+    total: num,
+    avgScore: num,
+    validPct: num,
+    ghostPct: num,
+    invalid: num,
+    strong: num,
+  })),
+  facets: JobFacetsSchema,
+})
+export type JobRadarAnalytics = z.infer<typeof JobRadarAnalyticsSchema>
+
+/* ---------- AI Copilot & SDK setup ---------- */
+
+export const ParsedQuerySchema = z.object({
+  q: str,
+  searchTitle: str,
+  location: str,
+  bucket: z.enum(['', 'today', 'strong', 'good', 'stretch', 'low', 'needs_jd', 'invalid']).default(''),
+  validity: z.enum(['', 'valid', 'caution', 'needs_jd', 'invalid']).default(''),
+  workMode: z.enum(['', 'remote', 'hybrid', 'onsite']).default(''),
+  maxAgeDays: optNum,
+  minScore: optNum,
+  directOnly: z.boolean().default(false),
+  hideClosed: z.boolean().default(false),
+  sort: z.enum(['newest', 'score', 'ghost', 'seen', 'company']).default('newest'),
+  explanation: str,
+  fromAi: z.boolean(),
+})
+export type ParsedQuery = z.infer<typeof ParsedQuerySchema>
+
+export const AiAuditSchema = z.object({
+  verdict: z.enum(['valid', 'caution', 'needs_jd', 'invalid']),
+  confidence: num,
+  ghostRisk: num,
+  isScamRisk: z.boolean(),
+  summary: str,
+  redFlags: z.array(z.string()).default([]),
+  greenFlags: z.array(z.string()).default([]),
+  whyNotHigher: z.array(z.string()).default([]),
+  tailorTips: z.array(z.string()).default([]),
+  fromAi: z.boolean(),
+})
+export type AiAudit = z.infer<typeof AiAuditSchema>
+
+export const AiPitchSchema = z.object({
+  subject: str,
+  recruiterNote: str,
+  coverBlurb: str,
+  interviewFocus: z.array(z.string()).default([]),
+  fromAi: z.boolean(),
+})
+export type AiPitch = z.infer<typeof AiPitchSchema>
+
+export const AiBriefSchema = z.object({
+  headline: str,
+  topPicks: z.array(z.object({
+    id: z.string(),
+    title: str,
+    company: str,
+    score: num,
+    reason: str,
+  })).default([]),
+  skipOrCaution: z.array(z.string()).default([]),
+  topSkillGap: str,
+  actionPlan: z.array(z.string()).default([]),
+  fromAi: z.boolean(),
+})
+export type AiBrief = z.infer<typeof AiBriefSchema>
+
+export const SdkInfoSchema = z.object({
+  sdkModule: z.string(),
+  cliModule: z.string(),
+  envVars: z.array(z.object({
+    name: z.string(),
+    configured: z.boolean(),
+    purpose: str,
+  })).default([]),
+  freeSourcesAlwaysOn: z.array(z.string()).default([]),
+  watchlistCount: num,
+  pythonSnippet: str,
+  cliCommands: z.array(z.string()).default([]),
+})
+export type SdkInfo = z.infer<typeof SdkInfoSchema>
+
+export type JobSort = 'score' | 'newest' | 'seen' | 'company' | 'ghost'
 
 /** Query for GET /jobs. Empty values are left out of the query string. */
 export interface JobsQuery {
@@ -346,6 +541,10 @@ export interface JobsQuery {
   remoteOnly?: boolean
   hideClosed?: boolean
   hideRejected?: boolean
+  bucket?: JobBucket | ''
+  validity?: JobValidity | ''
+  workMode?: WorkMode | ''
+  directOnly?: boolean
   page?: number
   pageSize?: number
 }

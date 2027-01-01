@@ -90,9 +90,14 @@ def run_out(r: dict | None) -> dict | None:
             "flowId": r["flow_id"] or "default"}
 
 
-def job_summary(j: dict) -> dict:
+def _enrich_job(j: dict, filters: Filters, now) -> dict:
+    from .validator import validate_cached
+    return validate_cached(j, filters, now)
+
+
+def job_summary(j: dict, *, filters: Filters | None = None, now=None) -> dict:
     req = j["requirements"] or {}
-    return {
+    out = {
         "id": j["id"], "company": j["company"] or "", "title": j["title"] or "", "location": j["location"] or "",
         "postedAt": j["posted_at"], "score": j["score"], "decision": j["decision"], "rejectReason": j["reject_reason"] or "",
         "reason": j["reason"] or "", "status": j["status"], "sources": list(dict.fromkeys(x["source"] for x in j["links"])),
@@ -101,11 +106,14 @@ def job_summary(j: dict) -> dict:
         "salary": j["salary"] or "", "closed": j["closed"], "applyforgeJobId": j["applyforge_job_id"],
         "firstSeenAt": j["first_seen_at"], "lastSeenAt": j["last_seen_at"],
     }
+    if filters is not None and now is not None:
+        out.update(_enrich_job(j, filters, now))
+    return out
 
 
-def job_detail(store: Store, j: dict) -> dict:
+def job_detail(store: Store, j: dict, *, filters: Filters | None = None, now=None) -> dict:
     req = j["requirements"] or {}
-    out = job_summary(j)
+    out = job_summary(j, filters=filters, now=now)
     out.update({
         "jdText": j["jd_text"] or "",
         "requirements": {"mustHave": req.get("mustHave", []), "niceToHave": req.get("niceToHave", []),
@@ -195,30 +203,143 @@ async def run_now(st: JobRadarState = S):
 
 # ---------- jobs ----------
 
+def _all_enriched(st: JobRadarState, filters: Filters, now) -> list[dict]:
+    return [job_summary(j, filters=filters, now=now) for j in st.store.all_jobs()]
+
+
+def warm_job_checks(st: JobRadarState) -> None:
+    """Runs the job checks once after a start, so the first page load does not wait for them."""
+    _all_enriched(st, st.store.get_settings().filters, st.scheduler.now())
+
+
+def _compute_facets(st: JobRadarState, items: list[dict], now) -> dict:
+    base = st.store.job_facets(now)
+    today_iso = now.date().isoformat()
+    buckets = {"strong": 0, "good": 0, "stretch": 0, "low": 0, "needs_jd": 0, "invalid": 0, "today": 0}
+    work_modes = {"remote": 0, "hybrid": 0, "onsite": 0, "unknown": 0}
+    direct = scam = ghost = 0
+    for it in items:
+        bk = it.get("bucket", "low")
+        if bk in buckets:
+            buckets[bk] += 1
+        if it.get("dateGroup") == today_iso:
+            buckets["today"] += 1
+        wm = it.get("workMode", "unknown")
+        if wm in work_modes:
+            work_modes[wm] += 1
+        if it.get("directApply"):
+            direct += 1
+        if it.get("scamFlags"):
+            scam += 1
+        if (it.get("ghostScore") or 0) >= 40:
+            ghost += 1
+    base.update({
+        "buckets": buckets,
+        "workModes": work_modes,
+        "directApply": direct,
+        "scamFlagged": scam,
+        "ghostFlagged": ghost,
+        "todayIso": today_iso,
+    })
+    return base
+
+
 @router.get("/jobs")
 async def list_jobs(
     status: JobStatus | None = None, decision: str | None = Query(None, pattern="^(match|review|rejected)$"),
     minScore: int | None = Query(None, ge=0, le=100), source: str | None = Query(None, max_length=50),
     q: str | None = Query(None, max_length=100), excludeSource: str | None = Query(None, max_length=50),
-    sort: str = Query("score", pattern="^(score|newest|seen|company)$"),
+    sort: str = Query("score", pattern="^(score|newest|seen|company|ghost)$"),
     maxAgeDays: int | None = Query(None, ge=1, le=365),
     remoteOnly: bool = False, hideClosed: bool = False, hideRejected: bool = False,
+    bucket: str | None = Query(None, pattern="^(today|strong|good|stretch|low|needs_jd|invalid)$"),
+    validity: str | None = Query(None, pattern="^(valid|caution|needs_jd|invalid)$"),
+    workMode: str | None = Query(None, pattern="^(remote|hybrid|onsite|unknown)$"),
+    directOnly: bool = False,
     page: int = Query(1, ge=1), pageSize: int = Query(50, ge=1, le=200),
     st: JobRadarState = S,
 ):
     now = st.scheduler.now()
-    rows, total = st.store.list_jobs(
-        status=status, decision=decision, min_score=minScore, source=source, q=q,
-        exclude_source=excludeSource, sort=sort, max_age_days=maxAgeDays,
-        remote_only=remoteOnly, hide_closed=hideClosed, hide_rejected=hideRejected,
-        page=page, page_size=pageSize, now=now,
-    )
+    filters = st.store.get_settings().filters
+    today_iso = now.date().isoformat()
+    need_py = bool(bucket or validity or workMode or directOnly or sort == "ghost")
+
+    if not need_py:
+        rows, total = st.store.list_jobs(
+            status=status, decision=decision, min_score=minScore, source=source, q=q,
+            exclude_source=excludeSource, sort=sort, max_age_days=maxAgeDays,
+            remote_only=remoteOnly, hide_closed=hideClosed, hide_rejected=hideRejected,
+            page=page, page_size=pageSize, now=now,
+        )
+        all_en = _all_enriched(st, filters, now)
+        items = [job_summary(j, filters=filters, now=now) for j in rows]
+        return {"items": items, "total": total, "page": page, "pageSize": pageSize,
+                "facets": _compute_facets(st, all_en, now)}
+
+    # Enrich all jobs so bucket/validity/workMode/directOnly filtering & facets are 100% consistent
+    all_raw = st.store.all_jobs()
+    all_en = [job_summary(j, filters=filters, now=now) for j in all_raw]
+    ql = (q or "").strip().lower()
+    matched = []
+    for raw, it in zip(all_raw, all_en, strict=True):
+        if status and it["status"] != status:
+            continue
+        if decision and it["decision"] != decision:
+            continue
+        elif hideRejected and it["decision"] == "rejected":
+            continue
+        if minScore is not None and it["score"] < minScore:
+            continue
+        if source and source not in it["sources"]:
+            continue
+        if excludeSource and it["sources"] and all(
+            s == excludeSource or s.startswith(excludeSource + ":") for s in it["sources"]
+        ):
+            continue
+        if hideClosed and it["closed"]:
+            continue
+        if remoteOnly and it.get("workMode") != "remote":
+            continue
+        if workMode and it.get("workMode") != workMode:
+            continue
+        if directOnly and not it.get("directApply"):
+            continue
+        if validity and it.get("validity") != validity:
+            continue
+        if bucket == "today" and it.get("dateGroup") != today_iso:
+            continue
+        if bucket and bucket != "today" and it.get("bucket") != bucket:
+            continue
+        if maxAgeDays is not None and (it.get("ageDays") is None or it["ageDays"] > maxAgeDays):
+            continue
+        if ql:
+            hay = " ".join([
+                it["title"], it["company"], it["location"],
+                " ".join(it["matchedSkills"]), raw.get("jd_text") or "",
+            ]).lower()
+            if ql not in hay:
+                continue
+        matched.append(it)
+
+    if sort == "newest":
+        matched.sort(key=lambda x: (x.get("dateGroup") or "", x["score"]), reverse=True)
+    elif sort == "seen":
+        matched.sort(key=lambda x: (x["firstSeenAt"] or "", x["score"]), reverse=True)
+    elif sort == "company":
+        matched.sort(key=lambda x: (x["company"].lower(), -x["score"]))
+    elif sort == "ghost":
+        matched.sort(key=lambda x: (x.get("ghostScore") or 0, -x["score"]))
+    else:
+        matched.sort(key=lambda x: (-x["score"], x["lastSeenAt"] or ""))
+
+    total = len(matched)
+    start = (page - 1) * pageSize
     return {
-        "items": [job_summary(j) for j in rows],
+        "items": matched[start:start + pageSize],
         "total": total,
         "page": page,
         "pageSize": pageSize,
-        "facets": st.store.job_facets(now),
+        "facets": _compute_facets(st, all_en, now),
     }
 
 
@@ -231,7 +352,8 @@ def _job_or_404(store: Store, job_id: str) -> dict:
 
 @router.get("/jobs/{job_id}")
 async def get_job(job_id: str, st: JobRadarState = S):
-    return job_detail(st.store, _job_or_404(st.store, job_id))
+    return job_detail(st.store, _job_or_404(st.store, job_id),
+                      filters=st.store.get_settings().filters, now=st.scheduler.now())
 
 
 class StatusReq(BaseModel):
@@ -245,7 +367,8 @@ async def set_status(job_id: str, body: StatusReq, st: JobRadarState = S):
         if body.status not in TRANSITIONS.get(j["status"], set()):
             raise ApiError("conflict", f"A job can't move from {j['status']} to {body.status}.", 409)
         st.store.set_status(job_id, body.status)
-    return job_detail(st.store, _job_or_404(st.store, job_id))
+    return job_detail(st.store, _job_or_404(st.store, job_id),
+                      filters=st.store.get_settings().filters, now=st.scheduler.now())
 
 
 @router.post("/jobs/{job_id}/applyforge")
@@ -293,7 +416,7 @@ async def paste(body: PasteReq, request: Request, st: JobRadarState = S):
                                [raw])
     if not items:
         raise ApiError("bad_request", "That link has no job title.", 400)
-    return job_detail(st.store, _job_or_404(st.store, items[0].id))
+    return job_detail(st.store, _job_or_404(st.store, items[0].id), filters=settings.filters, now=ctx.now)
 
 
 @router.post("/jobs/check-links", dependencies=[Depends(rate_limit)])
@@ -553,6 +676,387 @@ async def enable_free_sources(st: JobRadarState = S):
     st.store.save_flow(flow.model_copy(update={"instances": validated}))
     st.scheduler.wake.set()
     return {"ok": True, "added": added, "enabled": enabled}
+
+
+class ScanWebsiteReq(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+    label: str = Field(default="", max_length=120)
+    saveToWatchlist: bool = False
+    maxPages: int = Field(default=8, ge=1, le=15)
+
+
+async def _ingest_raw_jobs(st: JobRadarState, raw_jobs: list, *, max_llm: int = 4) -> list[dict]:
+    if not raw_jobs:
+        return []
+    settings = st.store.get_settings()
+    settings = settings.model_copy(update={"llm": settings.llm.model_copy(update={"maxCallsPerRun": max_llm})})
+    now = st.scheduler.now()
+    try:
+        llm, model = await st.runner.llm()
+    except Exception:  # noqa: BLE001
+        llm, model = None, "none"
+    ctx = AgentContext(store=st.store, run_id=None, settings=settings, now=now, llm=llm, model=model,
+                       log=lambda *a, **k: None)
+    items = await run_workflow(ctx, [NormaliseAgent(), FilterAgent(), RequirementsAgent(), ScoreAgent(), StoreAgent()],
+                               raw_jobs)
+    out = []
+    for c in items:
+        row = st.store.get_job(c.id)
+        if row:
+            out.append(job_summary(row, filters=settings.filters, now=now))
+    return out
+
+
+async def _do_scan(st: JobRadarState, request: Request, url: str, label: str = "",
+                   save_watch: bool = False, max_pages: int = 8) -> dict:
+    from .scanner import scan_website
+    from .sources.base import SourceError
+
+    transport = getattr(request.app.state, "jobradar_transport", None)
+    http = st.runner.safe_http(transport)
+    src_ctx = SourceContext(transport=transport, http=http,
+                            sleep=getattr(request.app.state, "sleep", asyncio.sleep),
+                            retries=1, secrets=secrets_from(request.app.state.settings))
+    now = st.scheduler.now()
+    since = now
+    try:
+        llm, _ = await st.runner.llm()
+    except Exception:  # noqa: BLE001
+        llm = None
+    try:
+        res = await scan_website(url, http, src_ctx, since, max_pages=max_pages, llm=llm)
+    except SourceError as e:
+        if save_watch:
+            st.store.upsert_career_site(url, label=label, last_scanned_at=now, last_job_count=0, last_status="failed")
+        raise ApiError("bad_request", e.text, 400) from None
+
+    saved = await _ingest_raw_jobs(st, res["jobs"])
+    bucket_counts = {"strong": 0, "good": 0, "stretch": 0, "low": 0, "needs_jd": 0, "invalid": 0}
+    for j in saved:
+        bk = j.get("bucket", "low")
+        if bk in bucket_counts:
+            bucket_counts[bk] += 1
+    if save_watch:
+        st.store.upsert_career_site(
+            url, label=label or res["url"], detected_ats=res["detectedAts"],
+            last_scanned_at=now, last_job_count=len(saved),
+            last_status="ok" if saved else "empty",
+        )
+    return {
+        "url": res["url"],
+        "steps": res["steps"],
+        "detectedAts": res["detectedAts"],
+        "warnings": res["warnings"],
+        "discovered": len(res["jobs"]),
+        "saved": len(saved),
+        "buckets": bucket_counts,
+        "jobs": saved[:30],
+    }
+
+
+@router.post("/scan-website", dependencies=[Depends(rate_limit)])
+async def scan_website_endpoint(body: ScanWebsiteReq, request: Request, st: JobRadarState = S):
+    """Scans a company website/careers URL (ATS auto-detect + sitemap + JobPosting JSON-LD), validates & buckets all jobs."""
+    return await _do_scan(st, request, body.url, body.label, body.saveToWatchlist, body.maxPages)
+
+
+class SearchAllReq(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    location: str = Field(default="India", max_length=100)
+    remoteOnly: bool = False
+    includeWatchlist: bool = True
+    datePosted: str = Field(default="week", pattern="^(all|today|3days|week|month)$")
+
+
+@router.post("/search-all", dependencies=[Depends(rate_limit)])
+async def search_all_platforms(body: SearchAllReq, request: Request, st: JobRadarState = S):
+    """Searches ALL active platforms matching a title: JSearch (LinkedIn/Naukri/Indeed/Foundit/Glassdoor),
+    free public APIs (Remotive, Arbeitnow, Remote OK, Himalayas), Adzuna/Jooble if keyed, and Watchlist sites."""
+    from .expand import expand_roles, quick_search_urls
+    from .plugins.builtin.more_sources import Arbeitnow, Himalayas, Jooble, JSearch, Remotive, RemoteOk
+    from .plugins.builtin.sources import Adzuna
+    from .sources.base import SourceError
+
+    now = st.scheduler.now()
+    title = body.title.strip()
+    location = body.location.strip()
+    country = "in" if "india" in location.lower() or not location else ""
+    try:
+        llm, _ = await st.runner.llm()
+    except Exception:  # noqa: BLE001
+        llm = None
+    expanded = await expand_roles(llm, title, st.store.get_settings().filters.skills, location)
+    roles = expanded["roles"][:3] or [title]
+
+    results: list[dict] = []
+    all_raw: list = []
+    transport = getattr(request.app.state, "jobradar_transport", None)
+
+    async def _run_plugin(plugin, cfg: dict, label: str, *, needs_key: bool = False) -> None:
+        secrets = st.runner.plugin_secrets(plugin)
+        if needs_key and not any(secrets.values()):
+            results.append({"source": plugin.manifest.id, "label": label, "status": "needs_key",
+                            "fetched": 0, "message": "Add API key to enable automatic results"})
+            return
+        ctx = st.runner.plugin_context(plugin, instance_id=f"search-{plugin.manifest.id}", flow_id="default",
+                                       secrets=secrets, transport=transport, log=lambda *a: None)
+        try:
+            clean_cfg = plugin.configure(cfg)
+            batch = await plugin.fetch(clean_cfg, ctx, now)
+            all_raw.extend(batch)
+            results.append({"source": plugin.manifest.id, "label": label, "status": "ok",
+                            "fetched": len(batch), "message": f"Found {len(batch)} jobs"})
+        except SourceError as e:
+            results.append({"source": plugin.manifest.id, "label": label, "status": "error",
+                            "fetched": 0, "message": e.text})
+        except Exception as e:  # noqa: BLE001
+            results.append({"source": plugin.manifest.id, "label": label, "status": "error",
+                            "fetched": 0, "message": type(e).__name__})
+
+    await asyncio.gather(
+        _run_plugin(JSearch(), {
+            "roles": roles, "location": location, "country": country or "in",
+            "datePosted": body.datePosted, "remoteOnly": body.remoteOnly, "pages": 1,
+        }, "LinkedIn, Naukri, Indeed (JSearch)", needs_key=True),
+        _run_plugin(Adzuna(), {
+            "country": country or "in", "what": title, "where": location,
+            "maxDaysOld": {"today": 1, "3days": 3, "week": 7, "month": 30}.get(body.datePosted, 14), "pages": 1,
+        }, "Adzuna", needs_key=True),
+        _run_plugin(Jooble(), {"keywords": title, "location": location, "maxPages": 1, "perPage": 20},
+                    "Jooble", needs_key=True),
+        _run_plugin(Remotive(), {"search": title, "limit": 50}, "Remotive"),
+        _run_plugin(Himalayas(), {"query": title, "country": "IN" if "india" in location.lower() else "", "maxPages": 2},
+                    "Himalayas"),
+        _run_plugin(Arbeitnow(), {"maxPages": 1, "remoteOnly": body.remoteOnly}, "Arbeitnow"),
+        _run_plugin(RemoteOk(), {"limit": 50}, "Remote OK"),
+    )
+
+    if body.includeWatchlist:
+        for site in st.store.list_career_sites()[:5]:
+            if not site["enabled"]:
+                continue
+            try:
+                sr = await _do_scan(st, request, site["url"], site["label"], save_watch=True, max_pages=5)
+                results.append({"source": "website_scan", "label": site["label"] or site["url"],
+                                "status": "ok", "fetched": sr["saved"], "message": f"Scanned {sr['saved']} jobs"})
+            except ApiError as e:
+                results.append({"source": "website_scan", "label": site["label"] or site["url"],
+                                "status": "error", "fetched": 0, "message": e.message})
+
+    saved = await _ingest_raw_jobs(st, all_raw)
+    buckets = {"strong": 0, "good": 0, "stretch": 0, "low": 0, "needs_jd": 0, "invalid": 0}
+    for j in saved:
+        bk = j.get("bucket", "low")
+        if bk in buckets:
+            buckets[bk] += 1
+
+    return {
+        "title": title,
+        "expandedRoles": expanded["roles"],
+        "fromAi": expanded["fromAi"],
+        "results": results,
+        "fetched": len(all_raw),
+        "saved": len(saved),
+        "buckets": buckets,
+        "portalLinks": quick_search_urls(title, location or "India"),
+    }
+
+
+# ---------- career-site watchlist ----------
+
+class WatchlistReq(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+    label: str = Field(default="", max_length=120)
+
+
+@router.get("/watchlist")
+async def list_watchlist(st: JobRadarState = S):
+    return {"items": st.store.list_career_sites()}
+
+
+@router.post("/watchlist", status_code=201)
+async def add_watchlist(body: WatchlistReq, st: JobRadarState = S):
+    sp = urlsplit(body.url.strip())
+    if sp.scheme not in ("http", "https") or not sp.hostname:
+        raise ApiError("bad_request", "Enter a full URL starting with https://", 400)
+    return st.store.upsert_career_site(body.url.strip(), label=body.label or sp.hostname)
+
+
+@router.delete("/watchlist/{site_id}")
+async def remove_watchlist(site_id: int, st: JobRadarState = S):
+    if not st.store.delete_career_site(site_id):
+        raise ApiError("not_found", "Watchlist site not found.", 404)
+    return {"ok": True}
+
+
+@router.post("/watchlist/{site_id}/scan", dependencies=[Depends(rate_limit)])
+async def scan_watchlist_site(site_id: int, request: Request, st: JobRadarState = S):
+    site = st.store.get_career_site(site_id)
+    if not site:
+        raise ApiError("not_found", "Watchlist site not found.", 404)
+    return await _do_scan(st, request, site["url"], site["label"], save_watch=True)
+
+
+# ---------- saved smart views ----------
+
+class SavedViewReq(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    query: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.get("/views")
+async def list_views(st: JobRadarState = S):
+    return {"items": st.store.list_saved_views()}
+
+
+@router.post("/views", status_code=201)
+async def create_view(body: SavedViewReq, st: JobRadarState = S):
+    if not body.name.strip():
+        raise ApiError("bad_request", "View name is required.", 400)
+    return st.store.add_saved_view(body.name, body.query)
+
+
+@router.delete("/views/{view_id}")
+async def delete_view(view_id: int, st: JobRadarState = S):
+    if not st.store.delete_saved_view(view_id):
+        raise ApiError("not_found", "Saved view not found.", 404)
+    return {"ok": True}
+
+
+# ---------- funnel & ghost-rate analytics ----------
+
+@router.get("/analytics")
+async def analytics(st: JobRadarState = S):
+    """Application funnel, 14-day fresh volume, and per-source quality/ghost-rate analytics."""
+    from datetime import timedelta
+
+    now = st.scheduler.now()
+    filters = st.store.get_settings().filters
+    items = _all_enriched(st, filters, now)
+    by_status: dict[str, int] = {}
+    by_source: dict[str, dict[str, Any]] = {}
+    daily: dict[str, int] = {(now - timedelta(days=i)).date().isoformat(): 0 for i in range(13, -1, -1)}
+
+    for j in items:
+        s = j["status"]
+        by_status[s] = by_status.get(s, 0) + 1
+        dg = j.get("dateGroup", "")
+        if dg in daily:
+            daily[dg] += 1
+        for src in j["sources"]:
+            row = by_source.setdefault(src, {"source": src, "total": 0, "valid": 0, "invalid": 0,
+                                             "ghost": 0, "scoreSum": 0, "strong": 0})
+            row["total"] += 1
+            row["scoreSum"] += j["score"]
+            if j.get("validity") == "valid":
+                row["valid"] += 1
+            if j.get("validity") == "invalid":
+                row["invalid"] += 1
+            if (j.get("ghostScore") or 0) >= 40:
+                row["ghost"] += 1
+            if j.get("bucket") == "strong":
+                row["strong"] += 1
+
+    sources_out = []
+    for row in by_source.values():
+        t = max(1, row["total"])
+        sources_out.append({
+            "source": row["source"],
+            "total": row["total"],
+            "avgScore": round(row["scoreSum"] / t),
+            "validPct": round((row["valid"] / t) * 100),
+            "ghostPct": round((row["ghost"] / t) * 100),
+            "invalid": row["invalid"],
+            "strong": row["strong"],
+        })
+    sources_out.sort(key=lambda x: (-x["strong"], -x["avgScore"], -x["total"]))
+
+    funnel_order = ["new", "shortlisted", "sent_to_applyforge", "applied", "assessment", "interview", "offer", "rejected"]
+    funnel = [{"stage": st_name, "count": by_status.get(st_name, 0)} for st_name in funnel_order]
+    return {
+        "totalJobs": len(items),
+        "funnel": funnel,
+        "daily": [{"date": d, "count": n} for d, n in daily.items()],
+        "sources": sources_out,
+        "facets": _compute_facets(st, items, now),
+    }
+
+
+# ---------- AI copilot (NL search, deep audit, pitch, daily brief) ----------
+
+class ParseQueryReq(BaseModel):
+    query: str = Field(min_length=1, max_length=300)
+
+
+async def _safe_llm(st: JobRadarState):
+    try:
+        llm, _ = await st.runner.llm()
+        return llm
+    except Exception:  # noqa: BLE001
+        return None
+
+
+@router.post("/ai/parse-query", dependencies=[Depends(rate_limit)])
+async def ai_parse_query(body: ParseQueryReq, st: JobRadarState = S):
+    """Converts a natural-language search request into structured Job Radar filters."""
+    from .ai_copilot import parse_nl_query
+
+    llm = await _safe_llm(st)
+    filters = st.store.get_settings().filters
+    return await parse_nl_query(llm, body.query, filters)
+
+
+@router.post("/ai/brief", dependencies=[Depends(rate_limit)])
+async def ai_daily_brief(st: JobRadarState = S):
+    """Generates a daily AI Career Copilot brief across all buckets (top picks, risky skips, skill gap, plan)."""
+    from .ai_copilot import generate_daily_brief
+
+    now = st.scheduler.now()
+    filters = st.store.get_settings().filters
+    items = _all_enriched(st, filters, now)
+    facets = _compute_facets(st, items, now)
+    llm = await _safe_llm(st)
+    return await generate_daily_brief(llm, items, facets, filters)
+
+
+@router.post("/jobs/{job_id}/ai-audit", dependencies=[Depends(rate_limit)])
+async def ai_audit_job(job_id: str, st: JobRadarState = S):
+    """Deep AI JD validity, ghost-job risk, scam flag, and tailoring audit for one job."""
+    from .ai_copilot import audit_job_with_ai
+    from .validator import validate_and_classify
+
+    job = _job_or_404(st.store, job_id)
+    now = st.scheduler.now()
+    filters = st.store.get_settings().filters
+    base_val = validate_and_classify(
+        job, filters, now,
+        match_cutoff=max(75, filters.thresholds.match),
+        good_cutoff=min(50, filters.thresholds.review),
+    )
+    llm = await _safe_llm(st)
+    return await audit_job_with_ai(llm, job, base_val, filters)
+
+
+@router.post("/jobs/{job_id}/ai-pitch", dependencies=[Depends(rate_limit)])
+async def ai_pitch_job(job_id: str, st: JobRadarState = S):
+    """Generates a tailored email subject, recruiter DM note (<=280 chars), cover blurb, and interview focus."""
+    from .ai_copilot import generate_job_pitch
+
+    job = _job_or_404(st.store, job_id)
+    filters = st.store.get_settings().filters
+    llm = await _safe_llm(st)
+    return await generate_job_pitch(llm, job, filters)
+
+
+# ---------- Job Search Engine SDK info ----------
+
+@router.get("/sdk/info")
+async def sdk_info(request: Request, st: JobRadarState = S):
+    """Returns ready-to-use Python SDK setup snippet, CLI commands, and live key readiness."""
+    from .sdk import sdk_status_summary
+
+    s: Settings = request.app.state.settings
+    return sdk_status_summary(s, st.store)
 
 
 def error_json(kind: str, message: str, status: int) -> JSONResponse:  # pragma: no cover - helper for Kindred

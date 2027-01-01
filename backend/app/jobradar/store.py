@@ -69,6 +69,14 @@ CREATE INDEX IF NOT EXISTS ix_step_run ON run_steps(run_id);
 CREATE TABLE IF NOT EXISTS ai_cache (key TEXT PRIMARY KEY, at TEXT NOT NULL, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS deliveries (flow_id TEXT NOT NULL, instance_id TEXT NOT NULL, job_id TEXT NOT NULL,
   at TEXT NOT NULL, PRIMARY KEY (flow_id, instance_id, job_id));
+CREATE TABLE IF NOT EXISTS career_sites (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE, label TEXT NOT NULL DEFAULT '',
+  detected_ats TEXT NOT NULL DEFAULT '[]', last_scanned_at TEXT, last_job_count INTEGER DEFAULT 0,
+  last_status TEXT NOT NULL DEFAULT 'pending', enabled INTEGER DEFAULT 1, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS saved_views (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, query_json TEXT NOT NULL, created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS run_lock (id INTEGER PRIMARY KEY CHECK (id = 1), run_id INTEGER, at TEXT NOT NULL);
 """
 
@@ -575,3 +583,66 @@ class Store:
                 self.conn.execute(
                     "UPDATE jobs SET score=?, decision=?, reject_reason=?, reason=?, breakdown=?, matched=?, missing=? WHERE id=?",
                     (score, decision, rej, reason, json.dumps(bd), json.dumps(matched), json.dumps(missing), jid))
+
+    # ---------- career-site watchlist ----------
+    def _site_row(self, r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": int(r["id"]),
+            "url": r["url"],
+            "label": r["label"] or "",
+            "detectedAts": json.loads(r["detected_ats"] or "[]"),
+            "lastScannedAt": r["last_scanned_at"],
+            "lastJobCount": int(r["last_job_count"] or 0),
+            "lastStatus": r["last_status"] or "pending",
+            "enabled": bool(r["enabled"]),
+            "createdAt": r["created_at"],
+        }
+
+    def list_career_sites(self) -> list[dict[str, Any]]:
+        return [self._site_row(r) for r in self._q("SELECT * FROM career_sites ORDER BY id DESC")]
+
+    def get_career_site(self, site_id: int) -> dict[str, Any] | None:
+        rows = self._q("SELECT * FROM career_sites WHERE id=?", (site_id,))
+        return self._site_row(rows[0]) if rows else None
+
+    def upsert_career_site(self, url: str, label: str = "", detected_ats: list | None = None,
+                           last_scanned_at: datetime | None = None, last_job_count: int = 0,
+                           last_status: str = "pending") -> dict[str, Any]:
+        now_s = iso(utcnow())
+        scanned_s = iso(last_scanned_at) if last_scanned_at else None
+        ats_json = json.dumps(detected_ats or [])
+        with self.lock:
+            self.conn.execute(
+                """INSERT INTO career_sites(url,label,detected_ats,last_scanned_at,last_job_count,last_status,enabled,created_at)
+                   VALUES(?,?,?,?,?,?,1,?)
+                   ON CONFLICT(url) DO UPDATE SET
+                     label=CASE WHEN excluded.label!='' THEN excluded.label ELSE career_sites.label END,
+                     detected_ats=CASE WHEN excluded.detected_ats!='[]' THEN excluded.detected_ats ELSE career_sites.detected_ats END,
+                     last_scanned_at=COALESCE(excluded.last_scanned_at, career_sites.last_scanned_at),
+                     last_job_count=CASE WHEN excluded.last_scanned_at IS NOT NULL THEN excluded.last_job_count ELSE career_sites.last_job_count END,
+                     last_status=CASE WHEN excluded.last_scanned_at IS NOT NULL THEN excluded.last_status ELSE career_sites.last_status END""",
+                (url.strip(), label.strip(), ats_json, scanned_s, last_job_count, last_status, now_s),
+            )
+            r = self.conn.execute("SELECT * FROM career_sites WHERE url=?", (url.strip(),)).fetchone()
+        return self._site_row(r)
+
+    def delete_career_site(self, site_id: int) -> bool:
+        return self._x("DELETE FROM career_sites WHERE id=?", (site_id,)).rowcount > 0
+
+    # ---------- saved smart views ----------
+    def _view_row(self, r: sqlite3.Row) -> dict[str, Any]:
+        return {"id": int(r["id"]), "name": r["name"], "query": json.loads(r["query_json"] or "{}"),
+                "createdAt": r["created_at"]}
+
+    def list_saved_views(self) -> list[dict[str, Any]]:
+        return [self._view_row(r) for r in self._q("SELECT * FROM saved_views ORDER BY id DESC")]
+
+    def add_saved_view(self, name: str, query: dict[str, Any]) -> dict[str, Any]:
+        now_s = iso(utcnow())
+        cur = self._x("INSERT INTO saved_views(name,query_json,created_at) VALUES(?,?,?)",
+                      (name.strip()[:80], json.dumps(query), now_s))
+        r = self._q("SELECT * FROM saved_views WHERE id=?", (int(cur.lastrowid),))[0]
+        return self._view_row(r)
+
+    def delete_saved_view(self, view_id: int) -> bool:
+        return self._x("DELETE FROM saved_views WHERE id=?", (view_id,)).rowcount > 0

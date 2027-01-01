@@ -1,15 +1,20 @@
-import type { z } from 'zod'
+import { z } from 'zod'
 import { workspaceSecret } from '../lib/workspace'
 import { getApiBase } from '../api/client'
 import {
-  ApplyForgeResultSchema, BulkStatusResultSchema, CheckLinksResultSchema, DigestSchema, EnableFreeResultSchema,
-  ExpandedRolesSchema, FitCheckSchema, JobDetailSchema, JobListSchema, MarkSentResultSchema, PeopleSchema,
-  PreviewResultSchema, ProfileSuggestionSchema, RunDetailSchema, RunListSchema, SettingsSchema, SkillGapsSchema,
-  SourceCoverageSchema, SourceHealthSchema, StartRunResultSchema, StatusSchema,
-  type ApplyForgeResult, type BulkStatusResult, type CheckLinksResult, type Digest, type EnableFreeResult,
-  type ExpandedRoles, type Filters, type FitCheck, type JobDetail, type JobList, type JobStatus, type JobsQuery,
-  type MarkSentResult, type People, type PreviewResult, type ProfileSuggestion, type RunDetail, type RunList,
-  type Settings, type SkillGaps, type SourceCoverage, type SourceHealth, type StartRunResult, type Status,
+  AiAuditSchema, AiBriefSchema, AiPitchSchema, ApplyForgeResultSchema, BulkStatusResultSchema, CheckLinksResultSchema,
+  DigestSchema, EnableFreeResultSchema, ExpandedRolesSchema, FitCheckSchema, JobDetailSchema, JobListSchema,
+  JobRadarAnalyticsSchema, MarkSentResultSchema, ParsedQuerySchema, PeopleSchema, PreviewResultSchema,
+  ProfileSuggestionSchema, RunDetailSchema, RunListSchema, SavedViewListSchema, SavedViewSchema,
+  ScanWebsiteResultSchema, SdkInfoSchema, SearchAllResultSchema, SettingsSchema, SkillGapsSchema,
+  SourceCoverageSchema, SourceHealthSchema, StartRunResultSchema, StatusSchema, WatchlistListSchema,
+  WatchlistSiteSchema,
+  type AiAudit, type AiBrief, type AiPitch, type ApplyForgeResult, type BulkStatusResult, type CheckLinksResult,
+  type Digest, type EnableFreeResult, type ExpandedRoles, type Filters, type FitCheck, type JobDetail, type JobList,
+  type JobRadarAnalytics, type JobStatus, type JobsQuery, type MarkSentResult, type ParsedQuery, type People,
+  type PreviewResult, type ProfileSuggestion, type RunDetail, type RunList, type SavedView, type ScanWebsiteResult,
+  type SdkInfo, type SearchAllResult, type Settings, type SkillGaps, type SourceCoverage, type SourceHealth,
+  type StartRunResult, type Status, type WatchlistSite,
 } from './types'
 
 export const JOBRADAR_PATH = '/api/jobradar'
@@ -120,6 +125,7 @@ export function createJobRadarClient(opts: JobRadarOptions = {}) {
       status: query.status, decision: query.decision, minScore: query.minScore, source: query.source?.trim(),
       excludeSource: query.excludeSource, q: query.q?.trim(), sort: query.sort, maxAgeDays: query.maxAgeDays,
       remoteOnly: query.remoteOnly, hideClosed: query.hideClosed, hideRejected: query.hideRejected,
+      bucket: query.bucket, validity: query.validity, workMode: query.workMode, directOnly: query.directOnly,
       page: query.page, pageSize: query.pageSize,
     })}`, JobListSchema, opts),
     getJob: (id: string): Promise<JobDetail> => request('GET', `/jobs/${enc(id)}`, JobDetailSchema, opts),
@@ -136,6 +142,29 @@ export function createJobRadarClient(opts: JobRadarOptions = {}) {
     pasteJob: (url: string, text?: string): Promise<JobDetail> =>
       request('POST', '/jobs/paste', JobDetailSchema, opts, text?.trim() ? { url, text } : { url }),
     checkLinks: (): Promise<CheckLinksResult> => request('POST', '/jobs/check-links', CheckLinksResultSchema, opts),
+
+    scanWebsite: (input: { url: string; label?: string; saveToWatchlist?: boolean; maxPages?: number }): Promise<ScanWebsiteResult> =>
+      request('POST', '/scan-website', ScanWebsiteResultSchema, opts, input),
+    searchAll: (input: {
+      title: string; location?: string; remoteOnly?: boolean; includeWatchlist?: boolean;
+      datePosted?: 'all' | 'today' | '3days' | 'week' | 'month'
+    }): Promise<SearchAllResult> => request('POST', '/search-all', SearchAllResultSchema, opts, input),
+
+    listWatchlist: (): Promise<{ items: WatchlistSite[] }> => request('GET', '/watchlist', WatchlistListSchema, opts),
+    addWatchlistSite: (url: string, label = ''): Promise<WatchlistSite> =>
+      request('POST', '/watchlist', WatchlistSiteSchema, opts, { url, label }),
+    deleteWatchlistSite: (id: number): Promise<{ ok: boolean }> =>
+      request('DELETE', `/watchlist/${enc(String(id))}`, z.object({ ok: z.boolean() }), opts),
+    scanWatchlistSite: (id: number): Promise<ScanWebsiteResult> =>
+      request('POST', `/watchlist/${enc(String(id))}/scan`, ScanWebsiteResultSchema, opts),
+
+    listViews: (): Promise<{ items: SavedView[] }> => request('GET', '/views', SavedViewListSchema, opts),
+    createView: (name: string, query: Record<string, unknown>): Promise<SavedView> =>
+      request('POST', '/views', SavedViewSchema, opts, { name, query }),
+    deleteView: (id: number): Promise<{ ok: boolean }> =>
+      request('DELETE', `/views/${enc(String(id))}`, z.object({ ok: z.boolean() }), opts),
+
+    analytics: (): Promise<JobRadarAnalytics> => request('GET', '/analytics', JobRadarAnalyticsSchema, opts),
 
     listRuns: (page = 1, pageSize = 20): Promise<RunList> =>
       request('GET', `/runs${buildQuery({ page, pageSize })}`, RunListSchema, opts),
@@ -155,6 +184,16 @@ export function createJobRadarClient(opts: JobRadarOptions = {}) {
       request('POST', '/sources/enable-free', EnableFreeResultSchema, opts),
     expandRoles: (title: string, skills: string[] = [], location = ''): Promise<ExpandedRoles> =>
       request('POST', '/ai/expand-roles', ExpandedRolesSchema, opts, { title, skills, location }),
+    parseQuery: (query: string): Promise<ParsedQuery> =>
+      request('POST', '/ai/parse-query', ParsedQuerySchema, opts, { query }),
+    dailyBrief: (): Promise<AiBrief> =>
+      request('POST', '/ai/brief', AiBriefSchema, opts),
+    aiAudit: (id: string): Promise<AiAudit> =>
+      request('POST', `/jobs/${enc(id)}/ai-audit`, AiAuditSchema, opts),
+    aiPitch: (id: string): Promise<AiPitch> =>
+      request('POST', `/jobs/${enc(id)}/ai-pitch`, AiPitchSchema, opts),
+    sdkInfo: (): Promise<SdkInfo> =>
+      request('GET', '/sdk/info', SdkInfoSchema, opts),
 
     getDigest: (): Promise<Digest> => request('GET', '/digest', DigestSchema, opts),
     markDigestSent: (): Promise<MarkSentResult> => request('POST', '/digest/mark-sent', MarkSentResultSchema, opts),
